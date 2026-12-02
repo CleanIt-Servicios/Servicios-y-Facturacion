@@ -594,6 +594,10 @@ function distDe(svcId){ return APP.distribucion.find(d => d.svcId === svcId) || 
 // Multiplicador teórico semanal → mensual (acordado: ×4 parejo).
 const BAL_X = 4;
 
+// Qué detalle está desplegado en Balance: "contratadas" | "vendidas" | null
+let BAL_ABIERTO = null;
+function setBalAbierto(k){ BAL_ABIERTO = (BAL_ABIERTO === k) ? null : k; render(); }
+
 // Horas semanales teóricas de un servicio, salen de su distribución de turnos
 // (cada día de cada turno por su horario). Sirve igual para abonos y por hora.
 function horasSemanalesServicio(svcId){
@@ -624,19 +628,11 @@ function renderBalance(){
   const vendidasMes = vendidasSem * BAL_X;
   const sinTurnos = svcs.filter(r => r.hsSem === 0);
 
-  const gap = vendidasMes - contratadasMes;
-  const gapTxt = gap > 0
-    ? `Vendés <strong>${fmtHoras(gap)}</strong> más de las que tenés contratadas → se cubre con horas extra o falta personal.`
-    : gap < 0
-      ? `Tenés <strong>${fmtHoras(-gap)}</strong> de capacidad contratada sin vender (ociosa).`
-      : `Lo vendido coincide con lo contratado.`;
-
-  const card = (titulo, sub, valor, color) => `
-    <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
-      <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">${titulo}</div>
-      <div style="font-size:30px;font-weight:600;line-height:1.2;${color?`color:${color}`:''}">${fmtHoras(valor)}</div>
-      <div style="font-size:11px;color:var(--text3);margin-top:4px">${sub}</div>
-    </div>`;
+  const pctCV = vendidasMes>0 ? (contratadasMes/vendidasMes*100) : 0;
+  const pctTxt = vendidasMes<=0 ? "Sin ventas cargadas todavía."
+    : pctCV >= 100
+      ? `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — ${Math.round(pctCV-100)}% por encima de las ventas (margen / capacidad ociosa).`
+      : `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — vendés más de lo que cubre el plantel (se tapa con horas extra).`;
 
   const aviso = sinTurnos.length ? `
     <div style="background:var(--amber-bg);border:0.5px solid var(--amber-txt);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber-txt);margin-bottom:16px">
@@ -645,23 +641,76 @@ function renderBalance(){
       ${sinTurnos.some(r=>r.esFijo)?"Hay abonos entre ellos — cargales la distribución para que sumen.":""}
     </div>` : "";
 
-  const filas = svcs.map(r => `<tr${r.hsSem===0?' style="opacity:0.55"':''}>
+  // Tarjeta teórica seleccionable: al tocarla despliega su detalle abajo
+  const cardSel = (key, titulo, sub, valor, color) => `
+    <div class="card" onclick="setBalAbierto('${key}')" style="margin:0;padding:16px 22px;flex:1;min-width:220px;cursor:pointer;border:1.5px solid ${BAL_ABIERTO===key?'var(--primary)':'var(--border)'}">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">${titulo}</div>
+        <span style="font-size:12px;color:${BAL_ABIERTO===key?'var(--primary)':'var(--text3)'}">${BAL_ABIERTO===key?'▾':'▸'}</span>
+      </div>
+      <div style="font-size:30px;font-weight:600;line-height:1.2;${color?`color:${color}`:''}">${fmtHoras(valor)}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">${sub}</div>
+    </div>`;
+
+  const cardPct = `
+    <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
+      <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Desfasaje teórico · contratado / vendido</div>
+      <div style="font-size:30px;font-weight:600;line-height:1.2;color:${vendidasMes<=0?'var(--text3)':pctCV>=100?'var(--green-txt)':'var(--amber-txt)'}">${vendidasMes>0?Math.round(pctCV)+'%':'—'}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">${pctTxt}</div>
+    </div>`;
+
+  const cardPend = (titulo) => `
+    <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px;opacity:0.55;border:1px dashed var(--border2)">
+      <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">${titulo}</div>
+      <div style="font-size:22px;font-weight:600;line-height:1.3;color:var(--text3)">Pendiente</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">Lo sumamos en el paso real</div>
+    </div>`;
+
+  // Detalle desplegable: contratadas por jornada
+  const detalleContratadas = `
+    <div class="card"><div class="card-header"><h3>Contratadas — por jornada</h3>
+      <span style="font-size:11px;color:var(--text3)">${ops.length} operarios activos</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--surface2)">
+          <th style="text-align:left;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Jornada</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Operarios</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs / mes c/u</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Total mes</th>
+        </tr></thead>
+        <tbody>
+          <tr><td style="padding:8px 12px;font-size:12px"><strong>Completa</strong> <span style="color:var(--text3);font-size:10px">(44 hs/sem)</span></td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${nCompletas}</td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(44*BAL_X)}</td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(nCompletas*44*BAL_X)}</td></tr>
+          <tr><td style="padding:8px 12px;font-size:12px"><strong>Reducida</strong> <span style="color:var(--text3);font-size:10px">(24 hs/sem)</span></td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${nReducidas}</td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(24*BAL_X)}</td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(nReducidas*24*BAL_X)}</td></tr>
+        </tbody>
+        <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
+          <td style="padding:10px 12px;font-weight:600">TOTAL CONTRATADO</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${ops.length}</td>
+          <td></td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(contratadasMes)}</td>
+        </tr></tfoot>
+      </table></div></div>`;
+
+  // Detalle desplegable: vendidas por servicio (con % sobre el total)
+  const filas = svcs.map(r => {
+    const pct = vendidasMes>0 ? (r.hsMes/vendidasMes*100) : 0;
+    return `<tr${r.hsSem===0?' style="opacity:0.55"':''}>
     <td style="padding:8px 12px;font-size:12px"><strong>${r.svc.nombre}</strong></td>
     <td style="padding:8px 12px;text-align:center">
       <span style="font-size:10px;padding:2px 8px;border-radius:20px;background:${r.esFijo?'var(--purple-bg)':'var(--gray-bg)'};color:${r.esFijo?'var(--purple-txt)':'var(--gray-txt)'}">${r.esFijo?'Abono':'Hora'}</span>
     </td>
     <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${r.hsSem? fmtHoras(r.hsSem) : '<span style="color:var(--amber-txt)">0 — sin turnos</span>'}</td>
     <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(r.hsMes)}</td>
-  </tr>`).join("");
+    <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px;color:var(--text2)">${r.hsSem?pct.toFixed(1)+'%':'—'}</td>
+  </tr>`;
+  }).join("");
 
-  return `<div style="font-size:12px;color:var(--text2);margin-bottom:14px">Teórico = horas semanales × ${BAL_X} (meses de 4 semanas). Las reales (facturadas y pagadas) las sumamos en el próximo paso.</div>
-    ${aviso}
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
-      ${card("Horas contratadas (mes)", `${ops.length} operarios · ${nCompletas} completas (44hs) + ${nReducidas} reducidas (24hs)`, contratadasMes)}
-      ${card("Horas vendidas (mes)", `${svcs.length} servicios · incluye abonos`, vendidasMes, "var(--primary)")}
-      ${card("Desfasaje teórico", gapTxt, gap, gap>0?"var(--red-txt)":gap<0?"var(--amber-txt)":"var(--green-txt)")}
-    </div>
-    <div class="card"><div class="card-header"><h3>Horas vendidas por servicio</h3>
+  const detalleVendidas = `
+    <div class="card"><div class="card-header"><h3>Vendidas — por servicio</h3>
       <span style="font-size:11px;color:var(--text3)">${svcs.length} servicios · ${fmtHoras(vendidasSem)}/semana</span></div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
         <thead><tr style="background:var(--surface2)">
@@ -669,14 +718,34 @@ function renderBalance(){
           <th style="text-align:center;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Tipo</th>
           <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs / semana</th>
           <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs / mes</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">% del total</th>
         </tr></thead>
-        <tbody>${filas || `<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--text3)">No hay servicios activos.</td></tr>`}</tbody>
+        <tbody>${filas || `<tr><td colspan="5" style="text-align:center;padding:32px;color:var(--text3)">No hay servicios activos.</td></tr>`}</tbody>
         <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
           <td colspan="2" style="padding:10px 12px;font-weight:600">TOTAL VENDIDO</td>
           <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(vendidasSem)}</td>
           <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(vendidasMes)}</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">100%</td>
         </tr></tfoot>
       </table></div></div>`;
+
+  const detalle = BAL_ABIERTO==="contratadas" ? detalleContratadas
+    : BAL_ABIERTO==="vendidas" ? detalleVendidas
+    : `<div style="text-align:center;color:var(--text3);font-size:12px;padding:18px;border:1px dashed var(--border2);border-radius:var(--radius)">Tocá <strong>Contratadas</strong> o <strong>Vendidas</strong> para desplegar su detalle.</div>`;
+
+  return `<div style="font-size:12px;color:var(--text2);margin-bottom:14px">Teórico = horas semanales × ${BAL_X} (meses de 4 semanas). Tocá una tarjeta para ver su detalle. Las reales (facturadas y pagadas) las sumamos en el próximo paso.</div>
+    ${aviso}
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+      ${cardSel("contratadas","Horas contratadas (mes)", `${ops.length} operarios · ${nCompletas} completas + ${nReducidas} reducidas`, contratadasMes)}
+      ${cardSel("vendidas","Horas vendidas (mes)", `${svcs.length} servicios · incluye abonos`, vendidasMes, "var(--primary)")}
+      ${cardPct}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      ${cardPend("Horas pagadas (mes) · real")}
+      ${cardPend("Horas facturadas (mes) · real")}
+      ${cardPend("Desfasaje real · facturado / pagado")}
+    </div>
+    ${detalle}`;
 }
 
 // Valor hora REAL de un servicio: si está vinculado a un precio de la lista,
