@@ -52,11 +52,11 @@ const USUARIOS_LOGIN = {
 
 const PERMISOS = {
   rrhh: {
-    screens: ["servicios","bajas","operarios","personal","distribucion","control","movimientos","prefac","cobranzas","precios","reclamos","config"],
+    screens: ["servicios","bajas","operarios","personal","distribucion","control","movimientos","prefac","balance","cobranzas","precios","reclamos","config"],
     editar: true, verValores: true, verFacturacion: true, darBaja: true, configurar: true, verTodo: true,
   },
   facturacion: {
-    screens: ["servicios","prefac","cobranzas","precios","movimientos","reclamos","comercial","comercial-bajas"],
+    screens: ["servicios","prefac","balance","cobranzas","precios","movimientos","reclamos","comercial","comercial-bajas"],
     editar: false, verValores: true, verFacturacion: true, darBaja: false, configurar: false, verTodo: true,
   },
   jefe: {
@@ -505,6 +505,7 @@ const SCREENS = {
   control:      { titulo: "Control de horas", icono: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" },
   movimientos:  { titulo: "Movimientos",      icono: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" },
   prefac:       { titulo: "Prefacturación",   icono: "M9 7h6m-6 4h6m-6 4h4m-8 4h12a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" },
+  balance:      { titulo: "Balance de horas", icono: "M3 6l3 1m0 0l-3 9a5 5 0 006 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5 5 0 006 0m-6-9l6-2m0-2v2m0 16V5" },
   cobranzas:    { titulo: "Cobranzas",        icono: "M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" },
   precios:      { titulo: "Lista de precios", icono: "M7 7h.01M7 3h5a1.99 1.99 0 011.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.99 1.99 0 013 12V7a4 4 0 014-4z" },
   reclamos:     { titulo: "Reclamos",         icono: "M12 9v2m0 4h.01M5 19h14a2 2 0 001.84-2.75L13.74 4a2 2 0 00-3.5 0L3.16 16.25A2 2 0 005 19z" },
@@ -517,7 +518,7 @@ const SCREENS = {
 const NAV_GROUPS = [
   { label: "Operaciones", items: ["servicios","bajas","distribucion","control"] },
   { label: "Personal",    items: ["operarios","personal"] },
-  { label: "Gestión",     items: ["movimientos","prefac","cobranzas","precios","reclamos"] },
+  { label: "Gestión",     items: ["movimientos","prefac","balance","cobranzas","precios","reclamos"] },
   { label: "Comercial",   items: ["comercial","comercial-bajas"] },
   { label: "Sistema",     items: ["config"] },
 ];
@@ -586,6 +587,97 @@ function facDe(svcId){ return APP.facturacion.find(f => f.svcId === svcId) || {}
 function periodoDe(svcId){ return (String(facDe(svcId).periodoFac).trim() === "15") ? "15" : "30"; }
 const PERIODO_LABEL = { "30":"Día 30", "15":"Día 15" };
 function distDe(svcId){ return APP.distribucion.find(d => d.svcId === svcId) || { svcId, turnos:[] }; }
+
+// ============================================================
+// BALANCE DE HORAS
+// ============================================================
+// Multiplicador teórico semanal → mensual (acordado: ×4 parejo).
+const BAL_X = 4;
+
+// Horas semanales teóricas de un servicio, salen de su distribución de turnos
+// (cada día de cada turno por su horario). Sirve igual para abonos y por hora.
+function horasSemanalesServicio(svcId){
+  const turnos = (distDe(svcId).turnos) || [];
+  let hs = 0;
+  turnos.forEach(t => (t.dias||[]).forEach(dw => {
+    const hd = horarioDia(t, dw);
+    hs += hsEntreHorarios(hd.entrada, hd.salida);
+  }));
+  return hs;
+}
+
+function renderBalance(){
+  // --- Horas contratadas (personal): jornada de cada operario activo ---
+  const ops = APP.operarios.filter(o => o.estado === "activo");
+  const nCompletas = ops.filter(o => o.jornada === "completa").length;
+  const nReducidas = ops.length - nCompletas;
+  const contratadasSem = nCompletas*44 + nReducidas*24;
+  const contratadasMes = contratadasSem * BAL_X;
+
+  // --- Horas vendidas (servicios activos, incluye abonos) ---
+  const svcs = APP.servicios.filter(s => s.estado === "activo").map(s => {
+    const hsSem = horasSemanalesServicio(s.id);
+    const esFijo = (facDe(s.id).tipoContrato||"horas") === "fijo";
+    return { svc:s, hsSem, hsMes: hsSem*BAL_X, esFijo };
+  }).sort((a,b)=> b.hsSem - a.hsSem);
+  const vendidasSem = svcs.reduce((a,r)=> a + r.hsSem, 0);
+  const vendidasMes = vendidasSem * BAL_X;
+  const sinTurnos = svcs.filter(r => r.hsSem === 0);
+
+  const gap = vendidasMes - contratadasMes;
+  const gapTxt = gap > 0
+    ? `Vendés <strong>${fmtHoras(gap)}</strong> más de las que tenés contratadas → se cubre con horas extra o falta personal.`
+    : gap < 0
+      ? `Tenés <strong>${fmtHoras(-gap)}</strong> de capacidad contratada sin vender (ociosa).`
+      : `Lo vendido coincide con lo contratado.`;
+
+  const card = (titulo, sub, valor, color) => `
+    <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
+      <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">${titulo}</div>
+      <div style="font-size:30px;font-weight:600;line-height:1.2;${color?`color:${color}`:''}">${fmtHoras(valor)}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">${sub}</div>
+    </div>`;
+
+  const aviso = sinTurnos.length ? `
+    <div style="background:var(--amber-bg);border:0.5px solid var(--amber-txt);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber-txt);margin-bottom:16px">
+      ⚠️ <strong>${sinTurnos.length} servicio(s) sin turnos cargados</strong> no computan horas vendidas:
+      ${sinTurnos.slice(0,8).map(r=>r.svc.nombre).join(", ")}${sinTurnos.length>8?"…":""}.
+      ${sinTurnos.some(r=>r.esFijo)?"Hay abonos entre ellos — cargales la distribución para que sumen.":""}
+    </div>` : "";
+
+  const filas = svcs.map(r => `<tr${r.hsSem===0?' style="opacity:0.55"':''}>
+    <td style="padding:8px 12px;font-size:12px"><strong>${r.svc.nombre}</strong></td>
+    <td style="padding:8px 12px;text-align:center">
+      <span style="font-size:10px;padding:2px 8px;border-radius:20px;background:${r.esFijo?'var(--purple-bg)':'var(--gray-bg)'};color:${r.esFijo?'var(--purple-txt)':'var(--gray-txt)'}">${r.esFijo?'Abono':'Hora'}</span>
+    </td>
+    <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${r.hsSem? fmtHoras(r.hsSem) : '<span style="color:var(--amber-txt)">0 — sin turnos</span>'}</td>
+    <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(r.hsMes)}</td>
+  </tr>`).join("");
+
+  return `<div style="font-size:12px;color:var(--text2);margin-bottom:14px">Teórico = horas semanales × ${BAL_X} (meses de 4 semanas). Las reales (facturadas y pagadas) las sumamos en el próximo paso.</div>
+    ${aviso}
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      ${card("Horas contratadas (mes)", `${ops.length} operarios · ${nCompletas} completas (44hs) + ${nReducidas} reducidas (24hs)`, contratadasMes)}
+      ${card("Horas vendidas (mes)", `${svcs.length} servicios · incluye abonos`, vendidasMes, "var(--primary)")}
+      ${card("Desfasaje teórico", gapTxt, gap, gap>0?"var(--red-txt)":gap<0?"var(--amber-txt)":"var(--green-txt)")}
+    </div>
+    <div class="card"><div class="card-header"><h3>Horas vendidas por servicio</h3>
+      <span style="font-size:11px;color:var(--text3)">${svcs.length} servicios · ${fmtHoras(vendidasSem)}/semana</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--surface2)">
+          <th style="text-align:left;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Servicio</th>
+          <th style="text-align:center;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Tipo</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs / semana</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs / mes</th>
+        </tr></thead>
+        <tbody>${filas || `<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--text3)">No hay servicios activos.</td></tr>`}</tbody>
+        <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
+          <td colspan="2" style="padding:10px 12px;font-weight:600">TOTAL VENDIDO</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(vendidasSem)}</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(vendidasMes)}</td>
+        </tr></tfoot>
+      </table></div></div>`;
+}
 
 // Valor hora REAL de un servicio: si está vinculado a un precio de la lista,
 // devuelve el precio actual de la lista (vínculo vivo). Si no, el valor propio.
@@ -4045,6 +4137,7 @@ const RENDERERS = {
   control: renderControl,
   movimientos: renderMovimientos,
   prefac: renderPrefac,
+  balance: renderBalance,
   cobranzas: renderCobranzas,
   precios: renderPrecios,
   "aumentos-historial": renderHistorialAumentos,
