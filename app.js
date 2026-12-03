@@ -27,6 +27,7 @@ const APP = {
   cobranzas: [],      // hoja 10 (facturas de Xubio + cobros)
   precios: [],        // hoja 11 (lista de precios: valores sin IVA)
   aumentos: [],       // hoja 12 (historial de aumentos de precios)
+  planillaOp: [],     // hoja 13 (parte diario por operario — independiente del servicio)
 
   // --- Auth ---
   auth: {
@@ -217,6 +218,7 @@ function guardarLocal(){
       cobranzas: APP.cobranzas,
       precios: APP.precios,
       aumentos: APP.aumentos,
+      planillaOp: APP.planillaOp,
       contadores: APP.contadores,
     }));
   }catch(e){ console.error("Error guardando local:", e); }
@@ -237,6 +239,7 @@ function cargarLocal(){
     APP.cobranzas    = d.cobranzas    || [];
     APP.precios      = d.precios      || [];
     APP.aumentos     = d.aumentos     || [];
+    APP.planillaOp   = d.planillaOp   || [];
     APP.contadores   = d.contadores   || { S:0, O:0, P:0, M:0, R:0 };
     return true;
   }catch(e){ console.error("Error cargando local:", e); return false; }
@@ -267,6 +270,7 @@ async function cargarDeDrive(){
       APP.cobranzas    = (data.cobranzas || []).map(normalizarCobranza);
       APP.precios      = data.precios || [];
       APP.aumentos     = data.aumentos || [];
+      APP.planillaOp   = data.planillaOp || [];
       // Recalcular contadores desde los IDs existentes (para no repetir)
       recalcularContadores();
       guardarLocal();
@@ -329,6 +333,24 @@ async function driveSaveOperario(id){
   if(!o) return;
   try{
     await fetch(SCRIPT_URL, { method:"POST", body: JSON.stringify({ action:"upsertOperario", operario:o })});
+  }catch(e){ console.error(e); }
+}
+
+// ID propio para los partes diarios de operario (independiente de contadores)
+function nuevoIdParte(){ return "J" + Date.now() + Math.floor(Math.random()*1000); }
+
+async function drivePlanillaOpSave(id){
+  if(!driveActivo()) return;
+  const p = APP.planillaOp.find(x => x.id === id);
+  if(!p) return;
+  try{
+    await fetch(SCRIPT_URL, { method:"POST", body: JSON.stringify({ action:"upsertPlanillaOp", parte:p })});
+  }catch(e){ console.error(e); }
+}
+async function drivePlanillaOpDelete(id){
+  if(!driveActivo()) return;
+  try{
+    await fetch(SCRIPT_URL, { method:"POST", body: JSON.stringify({ action:"deletePlanillaOp", id:id })});
   }catch(e){ console.error(e); }
 }
 
@@ -1266,6 +1288,17 @@ function abrirModalOperario(id){
           <option value="completa" ${op&&op.jornada==="completa"?"selected":""}>Completa</option>
         </select>
       </div>
+      <div style="display:flex;gap:10px">
+        <div class="modal-field" style="flex:1">
+          <label>Fecha de alta</label>
+          <input id="op-alta" type="date" value="${op&&op.fechaAlta?op.fechaAlta:""}">
+        </div>
+        <div class="modal-field" style="flex:1">
+          <label>Fecha de baja</label>
+          <input id="op-baja" type="date" value="${op&&op.fechaBaja?op.fechaBaja:""}">
+        </div>
+      </div>
+      <div style="font-size:10px;color:var(--text3);margin-bottom:10px">Los días fuera del rango alta–baja no se cuentan en la planilla.</div>
       <div class="modal-actions">
         <button class="btn" onclick="cerrarModal()">Cancelar</button>
         <button class="btn btn-primary" onclick="guardarOperario('${id||""}')">${op?"Guardar":"Crear"}</button>
@@ -1277,16 +1310,19 @@ function abrirModalOperario(id){
 function guardarOperario(id){
   const nombre  = document.getElementById("op-nombre").value.trim();
   const jornada = document.getElementById("op-jornada").value;
+  const fechaAlta = (document.getElementById("op-alta")||{}).value || "";
+  const fechaBaja = (document.getElementById("op-baja")||{}).value || "";
   if(!nombre){ alert("Ingresá el nombre completo"); return; }
 
   if(id){
-    APP.operarios = APP.operarios.map(o => o.id===id ? {...o, nombreCompleto:nombre, jornada} : o);
+    APP.operarios = APP.operarios.map(o => o.id===id ? {...o, nombreCompleto:nombre, jornada, fechaAlta, fechaBaja} : o);
   } else {
     APP.operarios.push({
       id: nuevoId("O"),
       nombreCompleto: nombre,
       jornada,
       estado: "activo",
+      fechaAlta, fechaBaja,
     });
   }
   guardarLocal();
@@ -1347,90 +1383,235 @@ function datosPlanillaOperario(opId, y, m){
   return porServicio;
 }
 
+// --- Helpers de la planilla de operario (data independiente: APP.planillaOp) ---
+function partesOpMes(opId,y,m){
+  const pref = `${y}-${String(m+1).padStart(2,"0")}`;
+  return APP.planillaOp.filter(p => p.opId===opId && String(p.fecha||"").startsWith(pref));
+}
+function svcsDeOpMes(opId,y,m){
+  const ids = [...new Set(partesOpMes(opId,y,m).map(p=>p.svcId))];
+  return ids.sort((a,b)=>{
+    const na=(APP.servicios.find(s=>s.id===a)||{}).nombre||a;
+    const nb=(APP.servicios.find(s=>s.id===b)||{}).nombre||b;
+    return String(na).localeCompare(String(nb),"es");
+  });
+}
+function parteDe(opId,svcId,iso){ return APP.planillaOp.find(p=>p.opId===opId&&p.svcId===svcId&&p.fecha===iso)||null; }
+function hsParte(p){ if(!p||p.tipo==="ausente") return 0; return hsEntreHorarios(p.entrada,p.salida); }
+function dentroDeRango(op,iso){ if(op.fechaAlta&&iso<op.fechaAlta) return false; if(op.fechaBaja&&iso>op.fechaBaja) return false; return true; }
+
 function renderPlanillaOperario(){
   const op = APP.operarios.find(o => o.id === OPERARIO_SEL);
   if(!op){ APP.screen="operarios"; return renderOperarios(); }
+  const y=APP.mes.y, m=APP.mes.m;
 
   const navMes = `<div style="display:flex;align-items:center;gap:10px">
     <button class="btn btn-sm" onclick="cambiarMes(-1)">‹</button>
-    <span style="font-size:14px;font-weight:500;min-width:120px;text-align:center">${MESES[APP.mes.m]} ${APP.mes.y}</span>
+    <span style="font-size:14px;font-weight:500;min-width:120px;text-align:center">${MESES[m]} ${y}</span>
     <button class="btn btn-sm" onclick="cambiarMes(1)">›</button>
   </div>`;
 
-  const datos = datosPlanillaOperario(op.id, APP.mes.y, APP.mes.m);
-  const servicios = Object.values(datos).sort((a,b)=>a.svc.nombre.localeCompare(b.svc.nombre,"es"));
-  const totalGeneral = servicios.reduce((a,s)=>a+s.totalHs,0);
-  const totalSimples = servicios.reduce((a,s)=>a+s.hsSimples,0);
-  const totalFeriado = servicios.reduce((a,s)=>a+s.hsFeriado,0);
+  const DIAS_LARGO = ["DOM","LUN","MAR","MIÉ","JUE","VIE","SÁB"];
+  const diasMes = diasDelMes(y,m);
+  const svcIds = svcsDeOpMes(op.id, y, m);
+  const svcsInfo = svcIds.map(id => APP.servicios.find(s=>s.id===id) || {id, nombre:"(servicio borrado)"});
 
-  const DIAS_LARGO = ["DOMINGO","LUNES","MARTES","MIÉRCOLES","JUEVES","VIERNES","SÁBADO"];
-  const diasMes = diasDelMes(APP.mes.y, APP.mes.m);
+  let hsTrab=0, hsFer=0, nAus=0;
+  partesOpMes(op.id,y,m).forEach(p=>{
+    if(p.tipo==="ausente"){ nAus++; return; }
+    const h=hsParte(p); hsTrab+=h; if(p.tipo==="feriado") hsFer+=h;
+  });
 
-  const bloques = servicios.map((s, idx) => {
-    // Indexar los días trabajados por iso para cruzar con el calendario completo
-    const porIso = {};
-    s.dias.forEach(dd => { porIso[dd.iso] = dd; });
+  const cellContenido = (p) => {
+    if(!p) return `<span style="color:var(--text3)">+</span>`;
+    if(p.tipo==="ausente") return `<span style="color:var(--red-txt);font-weight:600">AUS</span>`;
+    const pref = p.tipo==="feriado" ? '<span style="color:var(--amber-txt);font-weight:600">FER </span>'
+              : p.tipo==="reemplazo" ? '<span style="color:var(--primary);font-weight:600">R </span>' : '';
+    return `${pref}${p.entrada||""}–${p.salida||""}`;
+  };
 
-    const filasDias = diasMes.map(({d,dw,iso}) => {
-      const dd = porIso[iso];
-      const fer = esFeriado(iso);
-      const esDomingo = dw === 0;
-      const bg = fer ? "background:#FCF3D9;" : (esDomingo ? "background:#FBE4D5;" : "");
-      const entrada = dd ? dd.entrada : "";
-      const salida = dd ? dd.salida : "";
-      const hs = dd ? dd.hs : 0;
-      const obs = dd && dd.rol==="reemplazo" ? "Cubrió" : "";
-      return `<tr style="${bg}">
-        <td style="padding:5px 10px;font-family:monospace;font-size:11px;border:0.5px solid var(--border)">${String(d).padStart(2,"0")}/${String(APP.mes.m+1).padStart(2,"0")}/${APP.mes.y}</td>
-        <td style="padding:5px 10px;font-size:11px;border:0.5px solid var(--border)">${DIAS_LARGO[dw]}</td>
-        <td style="padding:5px 10px;font-family:monospace;font-size:11px;text-align:center;border:0.5px solid var(--border)">${entrada}</td>
-        <td style="padding:5px 10px;font-family:monospace;font-size:11px;text-align:center;border:0.5px solid var(--border)">${salida}</td>
-        <td style="padding:5px 10px;font-size:10px;text-align:center;color:var(--amber-txt);border:0.5px solid var(--border)">${fer?"FERIADO":""}</td>
-        <td style="padding:5px 10px;font-size:10px;border:0.5px solid var(--border)">${obs}</td>
-        <td style="padding:5px 10px;font-family:monospace;font-size:11px;text-align:right;border:0.5px solid var(--border)">${fmtHoras(hs)}</td>
-      </tr>`;
+  const filas = diasMes.map(({d,dw,iso})=>{
+    const fer=esFeriado(iso), dom=dw===0, fuera=!dentroDeRango(op,iso);
+    const bg = fuera ? "background:var(--surface2);opacity:0.45;" : fer ? "background:#FCF3D9;" : dom ? "background:#FBE4D5;" : "";
+    let totalDia=0;
+    const celdas = svcsInfo.map(svc=>{
+      const p = parteDe(op.id, svc.id, iso);
+      if(p && p.tipo!=="ausente") totalDia += hsParte(p);
+      const click = fuera ? "" : `onclick="abrirEditarParte('${svc.id}','${iso}')"`;
+      return `<td ${click} style="padding:4px 8px;text-align:center;font-family:monospace;font-size:11px;border:0.5px solid var(--border);cursor:${fuera?'default':'pointer'}">${fuera?'':cellContenido(p)}</td>`;
     }).join("");
-
-    return `<div class="card" style="overflow:hidden">
-      <div class="card-header" style="background:var(--surface2)">
-        <h3>${servicios.length>1?`Servicio ${idx+1} · `:""}${s.svc.nombre}</h3>
-        <span style="font-size:12px;color:var(--text2)">${fmtHoras(s.totalHs)} hs</span></div>
-      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
-        <thead><tr style="background:var(--surface2)">
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border);text-align:left">Fecha</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border);text-align:left">Día</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border)">Entrada</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border)">Salida</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border)">Feriado</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border);text-align:left">Obs</th>
-          <th style="padding:6px 10px;font-size:9px;color:var(--text3);text-transform:uppercase;border:0.5px solid var(--border);text-align:right">Horas</th>
-        </tr></thead>
-        <tbody>${filasDias}</tbody>
-        <tfoot><tr style="background:var(--surface2);font-weight:600">
-          <td colspan="6" style="padding:6px 10px;text-align:right;font-size:11px;border:0.5px solid var(--border)">Total del servicio</td>
-          <td style="padding:6px 10px;text-align:right;font-family:monospace;font-size:12px;border:0.5px solid var(--border)">${fmtHoras(s.totalHs)}</td>
-        </tr></tfoot>
-      </table></div>
-    </div>`;
+    return `<tr style="${bg}">
+      <td style="padding:4px 8px;font-family:monospace;font-size:11px;border:0.5px solid var(--border)">${String(d).padStart(2,"0")}/${String(m+1).padStart(2,"0")}</td>
+      <td style="padding:4px 8px;font-size:10px;border:0.5px solid var(--border)">${DIAS_LARGO[dw]}${fer?' · <span style="color:var(--amber-txt)">FER</span>':''}</td>
+      ${celdas}
+      <td style="padding:4px 8px;text-align:right;font-family:monospace;font-size:11px;font-weight:600;border:0.5px solid var(--border)">${totalDia?fmtHoras(totalDia):''}</td>
+      <td style="padding:4px 8px;text-align:center;border:0.5px solid var(--border)">${(fuera||!svcsInfo.length)?'':`<button class="btn btn-sm" title="Marcar ausente todo el día" onclick="ausenteDiaOp('${iso}')" style="font-size:9px;padding:1px 5px">AUS</button>`}</td>
+    </tr>`;
   }).join("");
 
-  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+  const headServicios = svcsInfo.map((svc,i)=>`<th style="padding:6px 8px;font-size:9px;border:0.5px solid var(--border);min-width:95px">
+     ${svcsInfo.length>1?`S${i+1} · `:''}${svc.nombre}
+     <button onclick="quitarServicioOperario('${svc.id}')" title="Quitar servicio" style="border:none;background:none;color:var(--red-txt);cursor:pointer;font-size:11px">✕</button></th>`).join("");
+
+  const rango = (op.fechaAlta||op.fechaBaja)
+    ? `Alta ${op.fechaAlta?op.fechaAlta.split("-").reverse().join("/"):'—'} · Baja ${op.fechaBaja?op.fechaBaja.split("-").reverse().join("/"):'—'}`
+    : "Sin alta/baja cargada";
+
+  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px">
       <div style="display:flex;align-items:center;gap:10px">
         <button class="btn btn-sm" onclick="OPERARIO_SEL=null;APP.screen='operarios';render()">‹ Volver</button>
         <h2 style="font-size:16px;font-weight:500">${op.nombreCompleto}</h2>
+        <span style="font-size:11px;padding:2px 8px;border-radius:20px;background:var(--gray-bg);color:var(--gray-txt)">${op.jornada==="completa"?"Completa":"Reducida"}</span>
       </div>
       <div style="display:flex;align-items:center;gap:10px">
-        <button class="btn btn-sm" onclick="descargarPlanillaOperario('${op.id}')">⬇️ Excel</button>
+        <span style="font-size:11px;color:var(--text3)">${rango} <button class="btn btn-sm" onclick="editarOperario('${op.id}')" title="Editar alta/baja" style="font-size:10px;padding:1px 6px">✎</button></span>
         ${navMes}
       </div>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px">
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs simples</div><div style="font-size:22px;font-weight:500;color:var(--primary)">${fmtHoras(totalSimples)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs feriado</div><div style="font-size:22px;font-weight:500">${fmtHoras(totalFeriado)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Total hs</div><div style="font-size:22px;font-weight:500">${fmtHoras(totalGeneral)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Servicios</div><div style="font-size:22px;font-weight:500">${servicios.length}</div></div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px">
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs trabajadas</div><div style="font-size:22px;font-weight:500;color:var(--primary)">${fmtHoras(hsTrab)}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs feriado</div><div style="font-size:22px;font-weight:500">${fmtHoras(hsFer)}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Ausencias</div><div style="font-size:22px;font-weight:500">${nAus}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Servicios</div><div style="font-size:22px;font-weight:500">${svcsInfo.length}</div></div>
     </div>
-    ${bloques || `<div class="card"><div class="placeholder"><h3>Sin actividad</h3><p>${op.nombreCompleto} no tiene días registrados en ${MESES[APP.mes.m]} ${APP.mes.y}.</p></div></div>`}`;
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <div style="font-size:11px;color:var(--text3)">Tocá una celda para editar el día (entrada/salida, ausente, reemplazo, feriado). El botón AUS marca ausente todo el día.</div>
+      <button class="btn btn-sm btn-primary" onclick="agregarServicioOperario()">+ Servicio</button>
+    </div>
+    ${ svcsInfo.length ? `<div class="card" style="overflow:hidden"><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+      <thead><tr style="background:var(--surface2)">
+        <th style="padding:6px 8px;font-size:9px;border:0.5px solid var(--border);text-align:left">Fecha</th>
+        <th style="padding:6px 8px;font-size:9px;border:0.5px solid var(--border);text-align:left">Día</th>
+        ${headServicios}
+        <th style="padding:6px 8px;font-size:9px;border:0.5px solid var(--border);text-align:right">Total</th>
+        <th style="padding:6px 8px;font-size:9px;border:0.5px solid var(--border)"></th>
+      </tr></thead>
+      <tbody>${filas}</tbody>
+    </table></div></div>`
+    : `<div class="card"><div class="placeholder"><h3>Planilla en blanco</h3><p>Agregá un servicio con "+ Servicio": se prellenan los días del mes según el horario del servicio, y después editás lo que haga falta.</p></div></div>` }`;
+}
+
+// --- Edición de la planilla de operario ---
+let TMP_ADDSVC = { svcId:"", turnoIdx:0 };
+function agregarServicioOperario(){ TMP_ADDSVC = { svcId:"", turnoIdx:0 }; modalAgregarServicioOp(); }
+function modalAgregarServicioOp(){
+  const activos = APP.servicios.filter(s=>s.estado==="activo").sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
+  const svcOpts = `<option value="">— Elegí servicio —</option>` + activos.map(s=>`<option value="${s.id}" ${TMP_ADDSVC.svcId===s.id?"selected":""}>${s.nombre}</option>`).join("");
+  let turnoBlock="";
+  if(TMP_ADDSVC.svcId){
+    const turnos = distDe(TMP_ADDSVC.svcId).turnos||[];
+    if(!turnos.length){ turnoBlock=`<div style="font-size:12px;color:var(--amber-txt);margin-bottom:10px">⚠️ Este servicio no tiene turnos cargados. Cargalos en Distribución para poder prellenar los días.</div>`; }
+    else if(turnos.length>1){
+      turnoBlock=`<div class="modal-field"><label>Turno</label><select id="add-turno">${turnos.map((t,i)=>`<option value="${i}" ${TMP_ADDSVC.turnoIdx===i?"selected":""}>${t.nombre} · ${t.entrada}–${t.salida}</option>`).join("")}</select></div>`;
+    }
+  }
+  const modal=document.getElementById("modal");
+  modal.innerHTML=`<div class="modal-backdrop" onclick="cerrarModal()"></div>
+   <div class="modal-box">
+    <div class="modal-title">Agregar servicio a la planilla</div>
+    <div class="modal-field"><label>Servicio</label>
+      <select id="add-svc" onchange="TMP_ADDSVC.svcId=this.value;TMP_ADDSVC.turnoIdx=0;modalAgregarServicioOp()">${svcOpts}</select></div>
+    ${turnoBlock}
+    <div style="font-size:11px;color:var(--text3);margin-bottom:10px">Se prellenan los días del mes según el horario del servicio (los podés editar después).</div>
+    <div class="modal-actions"><button class="btn" onclick="cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="confirmarAgregarServicioOp()">Agregar</button></div>
+   </div>`;
+  modal.style.display="flex";
+}
+function confirmarAgregarServicioOp(){
+  if(!TMP_ADDSVC.svcId){ alert("Elegí un servicio"); return; }
+  const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const svcId=TMP_ADDSVC.svcId;
+  const turnos=distDe(svcId).turnos||[];
+  if(!turnos.length){ alert("Ese servicio no tiene turnos cargados. Cargalos en Distribución primero."); return; }
+  const tsel=document.getElementById("add-turno");
+  const turno=turnos[tsel?Number(tsel.value):0];
+  const nuevos=[];
+  diasDelMes(APP.mes.y,APP.mes.m).forEach(({dw,iso})=>{
+    if(!dentroDeRango(op,iso)) return;
+    if(!(turno.dias||[]).includes(dw)) return;
+    if(parteDe(op.id,svcId,iso)) return;
+    const hd=horarioDia(turno,dw);
+    nuevos.push({ id:nuevoIdParte(), opId:op.id, svcId, fecha:iso, entrada:hd.entrada, salida:hd.salida, tipo:esFeriado(iso)?"feriado":"trab", obs:"" });
+  });
+  if(!nuevos.length){ alert("No se generaron días (revisá el rango de alta/baja o que el turno tenga días)."); cerrarModal(); return; }
+  APP.planillaOp.push(...nuevos);
+  guardarLocal();
+  nuevos.forEach(p=>drivePlanillaOpSave(p.id));
+  cerrarModal(); render();
+}
+function abrirEditarParte(svcId,iso){
+  const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const svc=APP.servicios.find(s=>s.id===svcId)||{nombre:"(servicio)"};
+  const p=parteDe(op.id,svcId,iso);
+  const cur=p||{entrada:"",salida:"",tipo:"trab",obs:""};
+  const fecha=iso.split("-").reverse().join("/");
+  const modal=document.getElementById("modal");
+  modal.innerHTML=`<div class="modal-backdrop" onclick="cerrarModal()"></div>
+   <div class="modal-box">
+    <div class="modal-title">${svc.nombre} · ${fecha}</div>
+    <div class="modal-field"><label>Tipo de día</label>
+      <select id="pa-tipo" onchange="togglePaHorario()">
+        <option value="trab" ${cur.tipo==="trab"?"selected":""}>Trabajó</option>
+        <option value="feriado" ${cur.tipo==="feriado"?"selected":""}>Feriado trabajado</option>
+        <option value="reemplazo" ${cur.tipo==="reemplazo"?"selected":""}>Reemplazo (cubrió)</option>
+        <option value="ausente" ${cur.tipo==="ausente"?"selected":""}>Ausente</option>
+      </select></div>
+    <div id="pa-horario" style="display:${cur.tipo==="ausente"?"none":"flex"};gap:10px">
+      <div class="modal-field" style="flex:1"><label>Entrada</label><input id="pa-ent" type="time" value="${cur.entrada||""}"></div>
+      <div class="modal-field" style="flex:1"><label>Salida</label><input id="pa-sal" type="time" value="${cur.salida||""}"></div>
+    </div>
+    <div class="modal-field"><label>Observaciones</label><input id="pa-obs" type="text" value="${String(cur.obs||"").replace(/"/g,'&quot;')}" placeholder="opcional"></div>
+    <div class="modal-actions">
+      ${p?`<button class="btn" onclick="borrarParte('${p.id}')" style="color:var(--red-txt);margin-right:auto">Borrar día</button>`:""}
+      <button class="btn" onclick="cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="guardarParte('${svcId}','${iso}')">Guardar</button>
+    </div>
+   </div>`;
+  modal.style.display="flex";
+}
+function togglePaHorario(){ const t=document.getElementById("pa-tipo").value; document.getElementById("pa-horario").style.display= t==="ausente"?"none":"flex"; }
+function guardarParte(svcId,iso){
+  const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const tipo=document.getElementById("pa-tipo").value;
+  const entrada= tipo==="ausente"?"":(document.getElementById("pa-ent").value||"");
+  const salida= tipo==="ausente"?"":(document.getElementById("pa-sal").value||"");
+  const obs=document.getElementById("pa-obs").value.trim();
+  if(tipo!=="ausente" && (!entrada||!salida)){ alert("Cargá entrada y salida (o poné el día como Ausente)."); return; }
+  const ex=parteDe(op.id,svcId,iso);
+  if(ex){
+    APP.planillaOp=APP.planillaOp.map(p=>p.id===ex.id?{...p,entrada,salida,tipo,obs}:p);
+    guardarLocal(); drivePlanillaOpSave(ex.id);
+  } else {
+    const nuevo={id:nuevoIdParte(),opId:op.id,svcId,fecha:iso,entrada,salida,tipo,obs};
+    APP.planillaOp.push(nuevo); guardarLocal(); drivePlanillaOpSave(nuevo.id);
+  }
+  cerrarModal(); render();
+}
+function borrarParte(id){
+  APP.planillaOp=APP.planillaOp.filter(p=>p.id!==id);
+  guardarLocal(); drivePlanillaOpDelete(id);
+  cerrarModal(); render();
+}
+function quitarServicioOperario(svcId){
+  const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const svc=APP.servicios.find(s=>s.id===svcId)||{nombre:"ese servicio"};
+  const delIds=partesOpMes(op.id,APP.mes.y,APP.mes.m).filter(p=>p.svcId===svcId).map(p=>p.id);
+  if(!confirm(`¿Quitar ${svc.nombre} de la planilla de ${op.nombreCompleto} en ${MESES[APP.mes.m]}? Se borran ${delIds.length} día(s) cargado(s).`)) return;
+  APP.planillaOp=APP.planillaOp.filter(p=>!delIds.includes(p.id));
+  guardarLocal(); delIds.forEach(id=>drivePlanillaOpDelete(id));
+  render();
+}
+function ausenteDiaOp(iso){
+  const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const svcIds=svcsDeOpMes(op.id,APP.mes.y,APP.mes.m);
+  if(!svcIds.length) return;
+  svcIds.forEach(svcId=>{
+    const ex=parteDe(op.id,svcId,iso);
+    if(ex){ APP.planillaOp=APP.planillaOp.map(p=>p.id===ex.id?{...p,tipo:"ausente"}:p); drivePlanillaOpSave(ex.id); }
+    else { const n={id:nuevoIdParte(),opId:op.id,svcId,fecha:iso,entrada:"",salida:"",tipo:"ausente",obs:""}; APP.planillaOp.push(n); drivePlanillaOpSave(n.id); }
+  });
+  guardarLocal(); render();
 }
 
 // Descarga la planilla del operario en Excel (CSV), separada por servicio
