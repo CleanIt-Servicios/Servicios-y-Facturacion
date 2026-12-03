@@ -663,6 +663,7 @@ function horasFacturadasMes(y,m){
 }
 
 function renderBalance(){
+  const y = APP.mes.y, m = APP.mes.m;
   // --- Horas contratadas (personal): jornada de cada operario activo ---
   const ops = APP.operarios.filter(o => o.estado === "activo");
   const nCompletas = ops.filter(o => o.jornada === "completa").length;
