@@ -818,7 +818,14 @@ function renderBalance(){
     : BAL_ABIERTO==="pagadas" ? detallePagadas
     : `<div style="text-align:center;color:var(--text3);font-size:12px;padding:18px;border:1px dashed var(--border2);border-radius:var(--radius)">Tocá una tarjeta (<strong>Contratadas</strong>, <strong>Vendidas</strong> o <strong>Pagadas</strong>) para ver su detalle.</div>`;
 
-  return `<div style="font-size:12px;color:var(--text2);margin-bottom:14px">Teórico = horas semanales × ${BAL_X}. Real = de las planillas de operario (pagadas) y de la prefacturación (facturadas). Tocá una tarjeta para ver su detalle.</div>
+  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px">
+      <div style="font-size:12px;color:var(--text2);max-width:620px">Teórico = horas semanales × ${BAL_X}. Real = de las planillas de operario (pagadas) y de la prefacturación (facturadas), ambas de <strong>${MESES[m]} ${y}</strong>. Tocá una tarjeta para ver su detalle.</div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <button class="btn btn-sm" onclick="cambiarMes(-1)">‹</button>
+        <span style="font-size:14px;font-weight:500;min-width:130px;text-align:center">${MESES[m]} ${y}</span>
+        <button class="btn btn-sm" onclick="cambiarMes(1)">›</button>
+      </div>
+    </div>
     ${aviso}
     <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
       ${cardSel("contratadas","Horas contratadas (mes)", `${ops.length} operarios · ${nCompletas} completas + ${nReducidas} reducidas`, contratadasMes)}
