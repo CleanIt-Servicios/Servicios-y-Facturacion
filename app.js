@@ -629,10 +629,11 @@ function renderBalance(){
   const sinTurnos = svcs.filter(r => r.hsSem === 0);
 
   const pctCV = vendidasMes>0 ? (contratadasMes/vendidasMes*100) : 0;
+  const diffHs = Math.abs(vendidasMes - contratadasMes);
   const pctTxt = vendidasMes<=0 ? "Sin ventas cargadas todavía."
     : pctCV >= 100
-      ? `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — ${Math.round(pctCV-100)}% por encima de las ventas (margen / capacidad ociosa).`
-      : `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — vendés más de lo que cubre el plantel (se tapa con horas extra).`;
+      ? `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — <strong>${fmtHoras(diffHs)}</strong> por encima de las ventas (margen / capacidad ociosa).`
+      : `Tu capacidad contratada es el <strong>${Math.round(pctCV)}%</strong> de lo vendido — vendés <strong>${fmtHoras(diffHs)}</strong> más de lo que cubre el plantel (se tapa con horas extra).`;
 
   const aviso = sinTurnos.length ? `
     <div style="background:var(--amber-bg);border:0.5px solid var(--amber-txt);border-radius:var(--radius);padding:10px 14px;font-size:12px;color:var(--amber-txt);margin-bottom:16px">
