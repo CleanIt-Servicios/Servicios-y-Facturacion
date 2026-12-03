@@ -353,6 +353,16 @@ async function drivePlanillaOpDelete(id){
     await fetch(SCRIPT_URL, { method:"POST", body: JSON.stringify({ action:"deletePlanillaOp", id:id })});
   }catch(e){ console.error(e); }
 }
+// Guardado en LOTE: todas las filas en una sola llamada (evita que se pierdan al mandar en paralelo)
+async function drivePlanillaOpBulk(lista){
+  if(!driveActivo() || !lista || !lista.length) return;
+  try{
+    showLoading(`💾 Guardando ${lista.length} día(s)...`);
+    const resp = await fetch(SCRIPT_URL, { method:"POST", body: JSON.stringify({ action:"upsertPlanillaOpBulk", partes:lista })});
+    await resp.json();
+  }catch(e){ console.error(e); alert("Hubo un problema guardando. Revisá la conexión y probá de nuevo."); }
+  hideLoading();
+}
 
 async function driveSaveSupervisor(id){
   if(!driveActivo()) return;
@@ -1531,8 +1541,8 @@ function traerAsignacionesOperario(){
   if(!confirm(`Traer ${nSvc} servicio(s) asignado(s) · ${nuevos.length} día(s). Los días ya cargados no se tocan.`)) return;
   APP.planillaOp.push(...nuevos);
   guardarLocal();
-  nuevos.forEach(p=>drivePlanillaOpSave(p.id));
   render();
+  drivePlanillaOpBulk(nuevos);
 }
 
 let TMP_ADDSVC = { svcId:"", turnoIdx:0 };
@@ -1580,8 +1590,8 @@ function confirmarAgregarServicioOp(){
   if(!nuevos.length){ alert("No se generaron días (revisá el rango de alta/baja o que el turno tenga días)."); cerrarModal(); return; }
   APP.planillaOp.push(...nuevos);
   guardarLocal();
-  nuevos.forEach(p=>drivePlanillaOpSave(p.id));
   cerrarModal(); render();
+  drivePlanillaOpBulk(nuevos);
 }
 function abrirEditarParte(svcId,iso){
   const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
@@ -1651,12 +1661,14 @@ function ausenteDiaOp(iso){
   const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
   const svcIds=svcsDeOpMes(op.id,APP.mes.y,APP.mes.m);
   if(!svcIds.length) return;
+  const afectados=[];
   svcIds.forEach(svcId=>{
     const ex=parteDe(op.id,svcId,iso);
-    if(ex){ APP.planillaOp=APP.planillaOp.map(p=>p.id===ex.id?{...p,tipo:"ausente"}:p); drivePlanillaOpSave(ex.id); }
-    else { const n={id:nuevoIdParte(),opId:op.id,svcId,fecha:iso,entrada:"",salida:"",tipo:"ausente",obs:""}; APP.planillaOp.push(n); drivePlanillaOpSave(n.id); }
+    if(ex){ const upd={...ex,tipo:"ausente"}; APP.planillaOp=APP.planillaOp.map(p=>p.id===ex.id?upd:p); afectados.push(upd); }
+    else { const n={id:nuevoIdParte(),opId:op.id,svcId,fecha:iso,entrada:"",salida:"",tipo:"ausente",obs:""}; APP.planillaOp.push(n); afectados.push(n); }
   });
   guardarLocal(); render();
+  drivePlanillaOpBulk(afectados);
 }
 
 // Descarga la planilla del operario en Excel (CSV), separada por servicio
