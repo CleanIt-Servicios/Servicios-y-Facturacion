@@ -1397,7 +1397,7 @@ function svcsDeOpMes(opId,y,m){
   });
 }
 function parteDe(opId,svcId,iso){ return APP.planillaOp.find(p=>p.opId===opId&&p.svcId===svcId&&p.fecha===iso)||null; }
-function hsParte(p){ if(!p||p.tipo==="ausente") return 0; return hsEntreHorarios(p.entrada,p.salida); }
+function hsParte(p){ if(!p||p.tipo==="ausente"||p.tipo==="feriado_nt") return 0; return hsEntreHorarios(p.entrada,p.salida); }
 function dentroDeRango(op,iso){ if(op.fechaAlta&&iso<op.fechaAlta) return false; if(op.fechaBaja&&iso>op.fechaBaja) return false; return true; }
 
 function renderPlanillaOperario(){
@@ -1425,6 +1425,7 @@ function renderPlanillaOperario(){
   const cellContenido = (p) => {
     if(!p) return `<span style="color:var(--text3)">+</span>`;
     if(p.tipo==="ausente") return `<span style="color:var(--red-txt);font-weight:600">AUS</span>`;
+    if(p.tipo==="feriado_nt") return `<span style="color:var(--amber-txt);font-weight:600">FER NT</span>`;
     const pref = p.tipo==="feriado" ? '<span style="color:var(--amber-txt);font-weight:600">FER </span>'
               : p.tipo==="reemplazo" ? '<span style="color:var(--primary);font-weight:600">R </span>' : '';
     return `${pref}${p.entrada||""}–${p.salida||""}`;
@@ -1476,7 +1477,10 @@ function renderPlanillaOperario(){
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
       <div style="font-size:11px;color:var(--text3)">Tocá una celda para editar el día (entrada/salida, ausente, reemplazo, feriado). El botón AUS marca ausente todo el día.</div>
-      <button class="btn btn-sm btn-primary" onclick="agregarServicioOperario()">+ Servicio</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-sm" onclick="traerAsignacionesOperario()">↧ Traer asignaciones</button>
+        <button class="btn btn-sm btn-primary" onclick="agregarServicioOperario()">+ Servicio</button>
+      </div>
     </div>
     ${ svcsInfo.length ? `<div class="card" style="overflow:hidden"><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
       <thead><tr style="background:var(--surface2)">
@@ -1492,6 +1496,33 @@ function renderPlanillaOperario(){
 }
 
 // --- Edición de la planilla de operario ---
+// Trae los servicios que el operario ya tiene asignados (es titular de turnos)
+// y prellena el mes. NO toca el lado del servicio: solo crea registros propios.
+function traerAsignacionesOperario(){
+  const op = APP.operarios.find(o=>o.id===OPERARIO_SEL);
+  const diasMes = diasDelMes(APP.mes.y, APP.mes.m);
+  const nuevos = [];
+  APP.servicios.filter(s=>s.estado==="activo").forEach(svc=>{
+    (distDe(svc.id).turnos||[]).forEach(turno=>{
+      if(turno.operarioId !== op.id) return;
+      diasMes.forEach(({dw,iso})=>{
+        if(!dentroDeRango(op,iso)) return;
+        if(!(turno.dias||[]).includes(dw)) return;
+        if(parteDe(op.id, svc.id, iso)) return;   // día ya cargado: no lo pisa
+        const hd = horarioDia(turno,dw);
+        nuevos.push({ id:nuevoIdParte(), opId:op.id, svcId:svc.id, fecha:iso, entrada:hd.entrada, salida:hd.salida, tipo:esFeriado(iso)?"feriado":"trab", obs:"" });
+      });
+    });
+  });
+  if(!nuevos.length){ alert("No se encontraron servicios asignados a este operario para este mes (o ya están cargados)."); return; }
+  const nSvc = [...new Set(nuevos.map(n=>n.svcId))].length;
+  if(!confirm(`Traer ${nSvc} servicio(s) asignado(s) · ${nuevos.length} día(s). Los días ya cargados no se tocan.`)) return;
+  APP.planillaOp.push(...nuevos);
+  guardarLocal();
+  nuevos.forEach(p=>drivePlanillaOpSave(p.id));
+  render();
+}
+
 let TMP_ADDSVC = { svcId:"", turnoIdx:0 };
 function agregarServicioOperario(){ TMP_ADDSVC = { svcId:"", turnoIdx:0 }; modalAgregarServicioOp(); }
 function modalAgregarServicioOp(){
@@ -1554,10 +1585,11 @@ function abrirEditarParte(svcId,iso){
       <select id="pa-tipo" onchange="togglePaHorario()">
         <option value="trab" ${cur.tipo==="trab"?"selected":""}>Trabajó</option>
         <option value="feriado" ${cur.tipo==="feriado"?"selected":""}>Feriado trabajado</option>
+        <option value="feriado_nt" ${cur.tipo==="feriado_nt"?"selected":""}>Feriado NO trabajado</option>
         <option value="reemplazo" ${cur.tipo==="reemplazo"?"selected":""}>Reemplazo (cubrió)</option>
         <option value="ausente" ${cur.tipo==="ausente"?"selected":""}>Ausente</option>
       </select></div>
-    <div id="pa-horario" style="display:${cur.tipo==="ausente"?"none":"flex"};gap:10px">
+    <div id="pa-horario" style="display:${(cur.tipo==="ausente"||cur.tipo==="feriado_nt")?"none":"flex"};gap:10px">
       <div class="modal-field" style="flex:1"><label>Entrada</label><input id="pa-ent" type="time" value="${cur.entrada||""}"></div>
       <div class="modal-field" style="flex:1"><label>Salida</label><input id="pa-sal" type="time" value="${cur.salida||""}"></div>
     </div>
@@ -1570,14 +1602,15 @@ function abrirEditarParte(svcId,iso){
    </div>`;
   modal.style.display="flex";
 }
-function togglePaHorario(){ const t=document.getElementById("pa-tipo").value; document.getElementById("pa-horario").style.display= t==="ausente"?"none":"flex"; }
+function togglePaHorario(){ const t=document.getElementById("pa-tipo").value; document.getElementById("pa-horario").style.display= (t==="ausente"||t==="feriado_nt")?"none":"flex"; }
 function guardarParte(svcId,iso){
   const op=APP.operarios.find(o=>o.id===OPERARIO_SEL);
   const tipo=document.getElementById("pa-tipo").value;
-  const entrada= tipo==="ausente"?"":(document.getElementById("pa-ent").value||"");
-  const salida= tipo==="ausente"?"":(document.getElementById("pa-sal").value||"");
+  const sinHorario = (tipo==="ausente"||tipo==="feriado_nt");
+  const entrada= sinHorario?"":(document.getElementById("pa-ent").value||"");
+  const salida= sinHorario?"":(document.getElementById("pa-sal").value||"");
   const obs=document.getElementById("pa-obs").value.trim();
-  if(tipo!=="ausente" && (!entrada||!salida)){ alert("Cargá entrada y salida (o poné el día como Ausente)."); return; }
+  if(!sinHorario && (!entrada||!salida)){ alert("Cargá entrada y salida (o poné el día como Ausente / Feriado no trabajado)."); return; }
   const ex=parteDe(op.id,svcId,iso);
   if(ex){
     APP.planillaOp=APP.planillaOp.map(p=>p.id===ex.id?{...p,entrada,salida,tipo,obs}:p);
