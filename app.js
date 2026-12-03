@@ -239,7 +239,7 @@ function cargarLocal(){
     APP.cobranzas    = d.cobranzas    || [];
     APP.precios      = d.precios      || [];
     APP.aumentos     = d.aumentos     || [];
-    APP.planillaOp   = d.planillaOp   || [];
+    APP.planillaOp   = (d.planillaOp   || []).map(normalizarParte);
     APP.contadores   = d.contadores   || { S:0, O:0, P:0, M:0, R:0 };
     return true;
   }catch(e){ console.error("Error cargando local:", e); return false; }
@@ -270,7 +270,7 @@ async function cargarDeDrive(){
       APP.cobranzas    = (data.cobranzas || []).map(normalizarCobranza);
       APP.precios      = data.precios || [];
       APP.aumentos     = data.aumentos || [];
-      APP.planillaOp   = data.planillaOp || [];
+      APP.planillaOp   = (data.planillaOp || []).map(normalizarParte);
       // Recalcular contadores desde los IDs existentes (para no repetir)
       recalcularContadores();
       guardarLocal();
@@ -1399,6 +1399,18 @@ function svcsDeOpMes(opId,y,m){
 function parteDe(opId,svcId,iso){ return APP.planillaOp.find(p=>p.opId===opId&&p.svcId===svcId&&p.fecha===iso)||null; }
 function hsParte(p){ if(!p||p.tipo==="ausente"||p.tipo==="feriado_nt") return 0; return hsEntreHorarios(p.entrada,p.salida); }
 function dentroDeRango(op,iso){ if(op.fechaAlta&&iso<op.fechaAlta) return false; if(op.fechaBaja&&iso>op.fechaBaja) return false; return true; }
+
+// Normaliza un parte al cargar (por si Sheets devolvió fecha/hora como valor y no texto)
+function normalizarParte(p){
+  const normFecha = v => { const s=String(v==null?"":v).trim(); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0,10) : s; };
+  const normHora = v => {
+    if(v===""||v==null) return "";
+    const s=String(v).trim();
+    if(s.includes("T")){ const d=new Date(s); if(!isNaN(d.getTime())) return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+    const m=s.match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2,"0")+":"+m[2] : s;
+  };
+  return { ...p, fecha:normFecha(p.fecha), entrada:normHora(p.entrada), salida:normHora(p.salida) };
+}
 
 function renderPlanillaOperario(){
   const op = APP.operarios.find(o => o.id === OPERARIO_SEL);
