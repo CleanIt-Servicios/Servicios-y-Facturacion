@@ -658,21 +658,21 @@ function consolidadoPagadas(y,m){
 // Horas facturadas = horas reales de la prefacturación (misma base: feriado x1).
 function horasFacturadasMes(y,m){
   let t=0;
-  APP.servicios.filter(s=>s.estado==="activo").forEach(s=>{ const f=calcFacturacion(s.id,y,m); t+=(f.hsSimples||0)+(f.hsFeriado||0); });
+  APP.servicios.filter(s=>activoEnMes(s,y,m)).forEach(s=>{ const f=calcFacturacion(s.id,y,m); t+=(f.hsSimples||0)+(f.hsFeriado||0); });
   return t;
 }
 
 function renderBalance(){
   const y = APP.mes.y, m = APP.mes.m;
   // --- Horas contratadas (personal): jornada de cada operario activo ---
-  const ops = APP.operarios.filter(o => o.estado === "activo");
+  const ops = APP.operarios.filter(o => operarioActivoEnMes(o, y, m));
   const nCompletas = ops.filter(o => o.jornada === "completa").length;
   const nReducidas = ops.length - nCompletas;
   const contratadasSem = nCompletas*44 + nReducidas*24;
   const contratadasMes = contratadasSem * BAL_X;
 
   // --- Horas vendidas (servicios activos, incluye abonos) ---
-  const svcs = APP.servicios.filter(s => s.estado === "activo").map(s => {
+  const svcs = APP.servicios.filter(s => activoEnMes(s, y, m)).map(s => {
     const hsSem = horasSemanalesServicio(s.id);
     const esFijo = (facDe(s.id).tipoContrato||"horas") === "fijo";
     return { svc:s, hsSem, hsMes: hsSem*BAL_X, esFijo };
@@ -2207,7 +2207,7 @@ function descargarCSV(lineas, nombreArchivo){
 // DESCARGA DE FACTURACIÓN DEL MES — todos los servicios juntos
 // ============================================================
 function descargarFacturacionMes(){
-  let svcs = APP.servicios.filter(s => s.estado==="activo")
+  let svcs = APP.servicios.filter(s => activoEnMes(s, APP.mes.y, APP.mes.m))
     .sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
   if(PREFAC_PERIODO !== "todos") svcs = svcs.filter(s => periodoDe(s.id) === PREFAC_PERIODO);
   if(!svcs.length){ alert("No hay servicios para facturar en este período."); return; }
@@ -2586,7 +2586,7 @@ let PREFAC_PERIODO = "todos";
 function setPrefacPeriodo(p){ PREFAC_PERIODO = p; render(); }
 
 function renderPrefac(){
-  const todos = APP.servicios.filter(s => s.estado==="activo")
+  const todos = APP.servicios.filter(s => activoEnMes(s, APP.mes.y, APP.mes.m))
     .sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
 
   // Conteos y totales por período (sobre TODOS los activos, para el resumen)
@@ -4586,6 +4586,29 @@ const FERIADOS = {
 };
 
 function isoFecha(y,m,d){ return `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`; }
+
+// ¿El servicio estuvo activo durante el mes (y,m)? Decide por fechas, no por el estado de hoy,
+// para que la prefacturación/Balance de meses pasados conserven lo que operó entonces.
+// Regla acordada: un servicio dado de baja SIN fecha de baja queda afuera.
+function activoEnMes(svc, y, m){
+  const inicioMes = isoFecha(y,m,1);
+  const finMes = isoFecha(y,m, new Date(y,m+1,0).getDate());
+  const esBaja = svc.estado !== "activo";
+  if(esBaja && !svc.fechaBaja) return false;          // baja sin fecha → afuera
+  if(svc.fechaInicio && svc.fechaInicio > finMes) return false;  // empezó después del mes
+  if(svc.fechaBaja && svc.fechaBaja < inicioMes) return false;   // baja antes del mes
+  return true;
+}
+// Lo mismo para operarios (alta/baja). Baja sin fecha → afuera.
+function operarioActivoEnMes(op, y, m){
+  const inicioMes = isoFecha(y,m,1);
+  const finMes = isoFecha(y,m, new Date(y,m+1,0).getDate());
+  const esBaja = op.estado !== "activo";
+  if(esBaja && !op.fechaBaja) return false;
+  if(op.fechaAlta && op.fechaAlta > finMes) return false;
+  if(op.fechaBaja && op.fechaBaja < inicioMes) return false;
+  return true;
+}
 function esFeriado(iso){ return FERIADOS[iso] || null; }
 function hoyISO(){ const d=new Date(); return isoFecha(d.getFullYear(),d.getMonth(),d.getDate()); }
 function diasDelMes(y,m){
