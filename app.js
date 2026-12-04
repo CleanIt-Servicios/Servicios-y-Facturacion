@@ -53,11 +53,11 @@ const USUARIOS_LOGIN = {
 
 const PERMISOS = {
   rrhh: {
-    screens: ["servicios","bajas","operarios","personal","distribucion","control","movimientos","prefac","balance","cobranzas","precios","reclamos","config"],
+    screens: ["servicios","bajas","operarios","personal","distribucion","control","movimientos","prefac","balance","comparativa","cobranzas","precios","reclamos","config"],
     editar: true, verValores: true, verFacturacion: true, darBaja: true, configurar: true, verTodo: true,
   },
   facturacion: {
-    screens: ["servicios","prefac","balance","cobranzas","precios","movimientos","reclamos","comercial","comercial-bajas"],
+    screens: ["servicios","prefac","balance","comparativa","cobranzas","precios","movimientos","reclamos","comercial","comercial-bajas"],
     editar: false, verValores: true, verFacturacion: true, darBaja: false, configurar: false, verTodo: true,
   },
   jefe: {
@@ -538,6 +538,7 @@ const SCREENS = {
   movimientos:  { titulo: "Movimientos",      icono: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" },
   prefac:       { titulo: "Prefacturación",   icono: "M9 7h6m-6 4h6m-6 4h4m-8 4h12a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" },
   balance:      { titulo: "Balance de horas", icono: "M3 6l3 1m0 0l-3 9a5 5 0 006 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5 5 0 006 0m-6-9l6-2m0-2v2m0 16V5" },
+  comparativa:  { titulo: "Vendido vs facturado", icono: "M9 17V9m4 8V5m4 12v-7M3 21h18" },
   cobranzas:    { titulo: "Cobranzas",        icono: "M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" },
   precios:      { titulo: "Lista de precios", icono: "M7 7h.01M7 3h5a1.99 1.99 0 011.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.99 1.99 0 013 12V7a4 4 0 014-4z" },
   reclamos:     { titulo: "Reclamos",         icono: "M12 9v2m0 4h.01M5 19h14a2 2 0 001.84-2.75L13.74 4a2 2 0 00-3.5 0L3.16 16.25A2 2 0 005 19z" },
@@ -550,7 +551,7 @@ const SCREENS = {
 const NAV_GROUPS = [
   { label: "Operaciones", items: ["servicios","bajas","distribucion","control"] },
   { label: "Personal",    items: ["operarios","personal"] },
-  { label: "Gestión",     items: ["movimientos","prefac","balance","cobranzas","precios","reclamos"] },
+  { label: "Gestión",     items: ["movimientos","prefac","balance","comparativa","cobranzas","precios","reclamos"] },
   { label: "Comercial",   items: ["comercial","comercial-bajas"] },
   { label: "Sistema",     items: ["config"] },
 ];
@@ -660,6 +661,83 @@ function horasFacturadasMes(y,m){
   let t=0;
   APP.servicios.filter(s=>activoEnMes(s,y,m)).forEach(s=>{ const f=calcFacturacion(s.id,y,m); t+=(f.hsSimples||0)+(f.hsFeriado||0); });
   return t;
+}
+
+// Comparación vendido (teórico) vs facturado (real), por servicio y agrupado por supervisor.
+function renderComparativa(){
+  const y=APP.mes.y, m=APP.mes.m;
+  const navMes = `<div style="display:flex;align-items:center;gap:10px">
+    <button class="btn btn-sm" onclick="cambiarMes(-1)">‹</button>
+    <span style="font-size:14px;font-weight:500;min-width:130px;text-align:center">${MESES[m]} ${y}</span>
+    <button class="btn btn-sm" onclick="cambiarMes(1)">›</button>
+  </div>`;
+
+  const svcs = APP.servicios.filter(s => activoEnMes(s, y, m));
+  const grupos = {};
+  svcs.forEach(s=>{
+    const vendido = horasSemanalesServicio(s.id) * BAL_X;
+    const f = calcFacturacion(s.id, y, m);
+    const facturado = (f.hsSimples||0)+(f.hsFeriado||0);
+    const supId = s.supervisorId || "";
+    if(!grupos[supId]){ const sup=APP.supervisores.find(x=>x.id===supId); grupos[supId]={nombre: sup?sup.nombreCompleto:"Sin supervisor", filas:[]}; }
+    grupos[supId].filas.push({ svc:s, vendido, facturado, dif:facturado-vendido });
+  });
+  const listaGrupos = Object.values(grupos).sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
+  listaGrupos.forEach(g=>g.filas.sort((a,b)=>a.svc.nombre.localeCompare(b.svc.nombre,"es")));
+
+  let tVend=0,tFact=0;
+  listaGrupos.forEach(g=>g.filas.forEach(r=>{tVend+=r.vendido;tFact+=r.facturado;}));
+  const tDif=tFact-tVend;
+  const colDif = d => d<0?"var(--red-txt)":d>0?"var(--green-txt)":"var(--text2)";
+  const signo = d => (d>0?"+":"")+fmtHoras(d);
+
+  const bloques = listaGrupos.map(g=>{
+    let gv=0,gf=0;
+    const filas = g.filas.map(r=>{ gv+=r.vendido; gf+=r.facturado;
+      const pct = r.vendido>0 ? (r.dif/r.vendido*100) : 0;
+      return `<tr>
+        <td style="padding:7px 12px;font-size:12px"><strong>${r.svc.nombre}</strong></td>
+        <td style="padding:7px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(r.vendido)}</td>
+        <td style="padding:7px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(r.facturado)}</td>
+        <td style="padding:7px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600;color:${colDif(r.dif)}">${signo(r.dif)}</td>
+        <td style="padding:7px 12px;text-align:right;font-family:monospace;font-size:11px;color:${colDif(r.dif)}">${r.vendido>0?(r.dif>0?"+":"")+Math.round(pct)+"%":"—"}</td>
+      </tr>`;
+    }).join("");
+    const gd=gf-gv;
+    return `<div class="card" style="overflow:hidden">
+      <div class="card-header" style="background:var(--surface2)"><h3>${g.nombre}</h3>
+        <span style="font-size:11px;color:var(--text3)">${g.filas.length} servicio(s)</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--surface2)">
+          <th style="text-align:left;padding:7px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Servicio</th>
+          <th style="text-align:right;padding:7px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Vendido</th>
+          <th style="text-align:right;padding:7px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Facturado</th>
+          <th style="text-align:right;padding:7px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Diferencia</th>
+          <th style="text-align:right;padding:7px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">%</th>
+        </tr></thead>
+        <tbody>${filas}</tbody>
+        <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
+          <td style="padding:8px 12px;font-weight:600">Subtotal</td>
+          <td style="padding:8px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(gv)}</td>
+          <td style="padding:8px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(gf)}</td>
+          <td style="padding:8px 12px;text-align:right;font-family:monospace;font-weight:600;color:${colDif(gd)}">${signo(gd)}</td>
+          <td></td>
+        </tr></tfoot>
+      </table></div></div>`;
+  }).join("");
+
+  const card=(t,v,c)=>`<div class="card" style="margin:0;padding:14px 20px;flex:1;min-width:180px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">${t}</div><div style="font-size:24px;font-weight:600;${c?`color:${c}`:''}">${v}</div></div>`;
+
+  return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">
+      <div style="font-size:12px;color:var(--text2);max-width:560px">Por servicio y supervisor: <strong>vendido</strong> (teórico, semanal×${BAL_X}) vs <strong>facturado</strong> (horas reales del mes). La diferencia es el margen de ${MESES[m]} ${y}.</div>
+      ${navMes}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      ${card("Vendido total", fmtHoras(tVend))}
+      ${card("Facturado total", fmtHoras(tFact), "var(--primary)")}
+      ${card("Diferencia total", signo(tDif), colDif(tDif))}
+    </div>
+    ${bloques || `<div class="card"><div class="placeholder"><h3>Sin servicios</h3><p>No hay servicios activos en ${MESES[m]} ${y}.</p></div></div>`}`;
 }
 
 function renderBalance(){
@@ -1591,7 +1669,7 @@ function traerAsignacionesOperario(){
   const op = APP.operarios.find(o=>o.id===OPERARIO_SEL);
   const diasMes = diasDelMes(APP.mes.y, APP.mes.m);
   const nuevos = [];
-  APP.servicios.filter(s=>s.estado==="activo").forEach(svc=>{
+  APP.servicios.filter(s=>activoEnMes(s, APP.mes.y, APP.mes.m)).forEach(svc=>{
     (distDe(svc.id).turnos||[]).forEach(turno=>{
       if(turno.operarioId !== op.id) return;
       diasMes.forEach(({dw,iso})=>{
@@ -1615,7 +1693,7 @@ function traerAsignacionesOperario(){
 let TMP_ADDSVC = { svcId:"", turnoIdx:0 };
 function agregarServicioOperario(){ TMP_ADDSVC = { svcId:"", turnoIdx:0 }; modalAgregarServicioOp(); }
 function modalAgregarServicioOp(){
-  const activos = APP.servicios.filter(s=>s.estado==="activo").sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
+  const activos = APP.servicios.filter(s=>activoEnMes(s, APP.mes.y, APP.mes.m)).sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
   const svcOpts = `<option value="">— Elegí servicio —</option>` + activos.map(s=>`<option value="${s.id}" ${TMP_ADDSVC.svcId===s.id?"selected":""}>${s.nombre}</option>`).join("");
   let turnoBlock="";
   if(TMP_ADDSVC.svcId){
@@ -4513,6 +4591,7 @@ const RENDERERS = {
   movimientos: renderMovimientos,
   prefac: renderPrefac,
   balance: renderBalance,
+  comparativa: renderComparativa,
   cobranzas: renderCobranzas,
   precios: renderPrecios,
   "aumentos-historial": renderHistorialAumentos,
