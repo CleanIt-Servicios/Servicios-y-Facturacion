@@ -962,12 +962,12 @@ function renderBalance(){
       <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px;${pag.extras>0?'border-color:var(--green-txt)':''}">
         <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Horas extras (mes) · real</div>
         <div style="font-size:30px;font-weight:600;line-height:1.2;color:${pag.extras>0?'var(--green-txt)':'var(--text3)'}">${pag.extras>0?'+'+fmtHoras(pag.extras):'—'}</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:4px">Días presentes por encima de la jornada</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:4px">Horas cubiertas por encima de lo contratado</div>
       </div>
       <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px;${pag.faltantes>0?'border-color:var(--red-txt)':''}">
         <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Horas faltantes (mes) · real</div>
         <div style="font-size:30px;font-weight:600;line-height:1.2;color:${pag.faltantes>0?'var(--red-txt)':'var(--text3)'}">${pag.faltantes>0?'−'+fmtHoras(pag.faltantes):'—'}</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:4px">Días presentes por debajo de la jornada (las ausencias no cuentan)</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:4px">Horas contratadas sin cubrir — se pagan igual (ausencias no cuentan)</div>
       </div>
     </div>
     ${pag.feriadoNT>0 ? `<div style="background:var(--amber-bg);border:0.5px solid var(--amber-txt);border-radius:var(--radius);padding:9px 14px;font-size:12px;color:var(--amber-txt);margin-bottom:16px">ℹ️ De las ${fmtHoras(pagadasMes)} pagadas, <strong>${fmtHoras(pag.feriadoNT)}</strong> son de feriados no trabajados y <strong>${fmtHoras(pag.ausJust)}</strong> de ausencias justificadas — se pagan pero no se facturan.</div>` : (pag.ausJust>0 ? `<div style="background:var(--amber-bg);border:0.5px solid var(--amber-txt);border-radius:var(--radius);padding:9px 14px;font-size:12px;color:var(--amber-txt);margin-bottom:16px">ℹ️ <strong>${fmtHoras(pag.ausJust)}</strong> de las pagadas son ausencias justificadas — se pagan pero no se facturan.</div>` : "")}
@@ -1607,18 +1607,24 @@ function hsParte(p){
   return 0;
 }
 // Saldo de horas del operario en el mes: (+) extras / (−) faltantes.
-// Solo cuenta los días en que estuvo (trab/reemplazo): suma, por día, (horas reales − jornada del día).
-// Las ausencias quedan afuera (no compensan). Feriados y ausencias justificadas son neutros (se pagan la jornada).
+// saldo = pagadas − contratadas + horas de ausencias marcadas.
+//   · Pagadas (trabajadas + feriados + ausencia justificada) por debajo de lo contratado → FALTANTE (se paga igual).
+//   · Pagadas por encima → EXTRAS.
+//   · Las ausencias injustificadas se descuentan del contrato (no son faltante): la jornada de ese día se suma de vuelta.
+//   · Feriados y ausencias justificadas valen la jornada por los dos lados → neutros.
 function saldoHorasMes(op, y, m){
   if(!op) return 0;
-  const realPorDia = {};
+  const contratadas = horasContratadasMes(op, y, m);
+  let pagadas=0, ausHoras=0;
+  const ferDias=new Set(), ferNTDias=new Set(), ajDias=new Set(), ausDias=new Set();
   partesOpMes(op.id, y, m).forEach(p=>{
-    if((p.tipo==="trab" || p.tipo==="reemplazo") && p.entrada && p.salida)
-      realPorDia[p.fecha] = (realPorDia[p.fecha]||0) + hsEntreHorarios(p.entrada, p.salida);
+    if(p.tipo==="ausente"){ if(!ausDias.has(p.fecha)){ ausDias.add(p.fecha); ausHoras += jornadaDiariaOperario(op, p.fecha); } return; }
+    if(p.tipo==="feriado_nt"){ if(ferNTDias.has(p.fecha)) return; ferNTDias.add(p.fecha); pagadas += hsParte(p); return; }
+    if(p.tipo==="feriado"){ if(ferDias.has(p.fecha)) return; ferDias.add(p.fecha); pagadas += hsParte(p); return; }
+    if(p.tipo==="aus_justif"){ if(ajDias.has(p.fecha)) return; ajDias.add(p.fecha); pagadas += hsParte(p); return; }
+    pagadas += hsParte(p);   // trabajado / reemplazo (horas reales)
   });
-  let saldo=0;
-  Object.keys(realPorDia).forEach(iso=>{ saldo += realPorDia[iso] - jornadaDiariaOperario(op, iso); });
-  return saldo;
+  return pagadas - contratadas + ausHoras;
 }
 // Jornada diaria contratada del operario, según el día de la semana:
 //   Completa (44 hs/sem): Lun-Vie 8 · Sáb 4 · Dom 0
