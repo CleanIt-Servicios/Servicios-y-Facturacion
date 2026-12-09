@@ -675,8 +675,8 @@ function consolidadoPagadas(y,m){
     R.hs += hsParte(p);                          // trabajado normal / reemplazo
   });
   const lista=Object.values(porOp).sort((a,b)=>String(a.op.nombreCompleto).localeCompare(String(b.op.nombreCompleto),"es"));
-  lista.forEach(x=>{ const s=saldoHorasMes(x.op,y,m); x.extras=s>0?s:0; x.faltantes=s<0?-s:0; x.contrat=horasContratadasMes(x.op,y,m); });
-  return { lista, total:lista.reduce((a,x)=>a+x.hs,0), feriado:lista.reduce((a,x)=>a+x.feriado,0), feriadoNT:lista.reduce((a,x)=>a+x.feriadoNT,0), ausJust:lista.reduce((a,x)=>a+x.ausJust,0), ausencias:lista.reduce((a,x)=>a+x.ausencias,0), extras:lista.reduce((a,x)=>a+x.extras,0), faltantes:lista.reduce((a,x)=>a+x.faltantes,0), contratadas:lista.reduce((a,x)=>a+x.contrat,0) };
+  lista.forEach(x=>{ const s=saldoHorasMes(x.op,y,m); x.extras=s>0?s:0; x.faltantes=s<0?-s:0; x.contrat=horasContratadasMes(x.op,y,m); x.pagado=x.hs+x.faltantes; }); // pagado = trabajado + faltantes (contrato que igual se abona)
+  return { lista, total:lista.reduce((a,x)=>a+x.hs,0), pagado:lista.reduce((a,x)=>a+x.pagado,0), feriado:lista.reduce((a,x)=>a+x.feriado,0), feriadoNT:lista.reduce((a,x)=>a+x.feriadoNT,0), ausJust:lista.reduce((a,x)=>a+x.ausJust,0), ausencias:lista.reduce((a,x)=>a+x.ausencias,0), extras:lista.reduce((a,x)=>a+x.extras,0), faltantes:lista.reduce((a,x)=>a+x.faltantes,0), contratadas:lista.reduce((a,x)=>a+x.contrat,0) };
 }
 // Horas facturadas = horas reales de la prefacturación (misma base: feriado x1).
 function horasFacturadasMes(y,m){
@@ -887,11 +887,12 @@ function renderBalance(){
       </table></div></div>`;
 
   const pag = consolidadoPagadas(y,m);
-  const pagadasMes = pag.total;
+  const trabajadasMes = pag.total;       // cubierto (trab + feriados + a.just)
+  const pagadasMes = pag.pagado;         // lo que realmente se abona (trabajado + faltantes)
   const facturadasMes = horasFacturadasMes(y,m);
   const pctFP = pagadasMes>0 ? (facturadasMes/pagadasMes*100) : 0;
   const pctFPTxt = pagadasMes<=0 ? "Cargá las planillas de operario para ver lo pagado."
-    : `Facturás el <strong>${Math.round(pctFP)}%</strong> de las horas que pagás` + (pctFP<100 ? " — pagás más de lo que facturás (feriados no trabajados, ausencias, cobertura…)." : " — facturás igual o más de lo que pagás.");
+    : `Facturás el <strong>${Math.round(pctFP)}%</strong> de las horas que pagás` + (pctFP<100 ? " — pagás más de lo que facturás (faltantes, feriados, ausencias justificadas…)." : " — facturás igual o más de lo que pagás.");
 
   const thR='text-align:right;padding:8px 10px;font-size:10px;color:var(--text3);text-transform:uppercase';
   const detallePagadas = `
@@ -901,7 +902,8 @@ function renderBalance(){
         <thead><tr style="background:var(--surface2)">
           <th style="text-align:left;padding:8px 10px;font-size:10px;color:var(--text3);text-transform:uppercase">Operario</th>
           <th style="${thR}">Contrat.</th>
-          <th style="${thR}">Pagadas</th>
+          <th style="${thR}">Trabajado</th>
+          <th style="${thR}">Pagado</th>
           <th style="${thR}">Extras</th>
           <th style="${thR}">Faltantes</th>
           <th style="${thR}">Fer. NT</th>
@@ -911,17 +913,19 @@ function renderBalance(){
         <tbody>${pag.lista.map(x=>`<tr style="border-bottom:0.5px solid var(--border)">
           <td style="padding:8px 10px;font-size:12px"><strong>${x.op.nombreCompleto}</strong></td>
           <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px;color:var(--text2)">${fmtHoras(x.contrat)}</td>
-          <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(x.hs)}</td>
+          <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(x.hs)}</td>
+          <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:13px;font-weight:600;color:var(--green-txt)">${fmtHoras(x.pagado)}</td>
           <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px;color:var(--green-txt)">${x.extras?'+'+fmtHoras(x.extras):'—'}</td>
           <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px;color:var(--red-txt)">${x.faltantes?'−'+fmtHoras(x.faltantes):'—'}</td>
           <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px;color:var(--amber-txt)">${x.feriadoNT?fmtHoras(x.feriadoNT):'—'}</td>
           <td style="padding:8px 10px;text-align:right;font-family:monospace;font-size:12px;color:var(--primary)">${x.ausJust?fmtHoras(x.ausJust):'—'}</td>
           <td style="padding:8px 10px;text-align:center;font-size:12px">${x.ausencias||'—'}</td>
-        </tr>`).join("") || `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--text3)">Todavía no cargaste planillas de operario en ${MESES[m]} ${y}.</td></tr>`}</tbody>
+        </tr>`).join("") || `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text3)">Todavía no cargaste planillas de operario en ${MESES[m]} ${y}.</td></tr>`}</tbody>
         <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
           <td style="padding:10px;font-weight:600">TOTAL</td>
           <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600;color:var(--text2)">${fmtHoras(pag.contratadas)}</td>
-          <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(pagadasMes)}</td>
+          <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(trabajadasMes)}</td>
+          <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600;color:var(--green-txt)">${fmtHoras(pag.pagado)}</td>
           <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600;color:var(--green-txt)">${pag.extras?'+'+fmtHoras(pag.extras):'—'}</td>
           <td style="padding:10px;text-align:right;font-family:monospace;font-weight:600;color:var(--red-txt)">${pag.faltantes?'−'+fmtHoras(pag.faltantes):'—'}</td>
           <td colspan="3"></td>
@@ -948,7 +952,12 @@ function renderBalance(){
       ${cardPct}
     </div>
     <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
-      ${cardSel("pagadas","Horas pagadas (mes) · real", `${pag.lista.length} operario(s) con planilla`, pagadasMes, "var(--green-txt)")}
+      ${cardSel("pagadas","Horas trabajadas (mes) · real", `${pag.lista.length} operario(s) · cubierto`, trabajadasMes, "var(--primary)")}
+      <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px;border-color:var(--green-txt)">
+        <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Horas pagadas (mes) · real</div>
+        <div style="font-size:30px;font-weight:600;line-height:1.2;color:var(--green-txt)">${fmtHoras(pagadasMes)}</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:4px">Lo que se abona: trabajado + faltantes</div>
+      </div>
       <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
         <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Horas facturadas (mes) · real</div>
         <div style="font-size:30px;font-weight:600;line-height:1.2">${fmtHoras(facturadasMes)}</div>
@@ -1717,6 +1726,7 @@ function renderPlanillaOperario(){
   const saldo = saldoHorasMes(op, y, m);
   const extras = saldo>0 ? saldo : 0;
   const faltantes = saldo<0 ? -saldo : 0;
+  const hsPagado = hsPagadas + faltantes;   // pagado = trabajado + faltantes (el contrato se abona igual)
 
   const cellContenido = (p) => {
     if(!p) return `<span style="color:var(--text3)">+</span>`;
@@ -1767,15 +1777,17 @@ function renderPlanillaOperario(){
         ${navMes}
       </div>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px">
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs a realizar</div><div style="font-size:22px;font-weight:500">${fmtHoras(hsContrat)}</div><div style="font-size:9px;color:var(--text3);margin-top:2px">${op.jornada==="completa"?"completa · calendario":"reducida · calendario"}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Hs pagadas</div><div style="font-size:22px;font-weight:500;color:var(--primary)">${fmtHoras(hsPagadas)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px;${extras>0?'border-color:var(--green-txt)':''}"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Extras</div><div style="font-size:22px;font-weight:500;color:${extras>0?'var(--green-txt)':'var(--text3)'}">${extras>0?'+'+fmtHoras(extras):'—'}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px;${faltantes>0?'border-color:var(--red-txt)':''}"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Faltantes</div><div style="font-size:22px;font-weight:500;color:${faltantes>0?'var(--red-txt)':'var(--text3)'}">${faltantes>0?'−'+fmtHoras(faltantes):'—'}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Feriado NT (pago)</div><div style="font-size:22px;font-weight:500;color:var(--amber-txt)">${fmtHoras(hsFerNT)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Aus. justif. (pago)</div><div style="font-size:22px;font-weight:500;color:var(--primary)">${fmtHoras(hsAJ)}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Ausencias</div><div style="font-size:22px;font-weight:500">${nAus}</div></div>
-      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Servicios</div><div style="font-size:22px;font-weight:500">${svcsInfo.length}</div></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px">
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Contratado</div><div style="font-size:24px;font-weight:600">${fmtHoras(hsContrat)}</div><div style="font-size:9px;color:var(--text3);margin-top:2px">${op.jornada==="completa"?"completa · calendario":"reducida · calendario"}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Trabajado</div><div style="font-size:24px;font-weight:600">${fmtHoras(hsPagadas)}</div><div style="font-size:9px;color:var(--text3);margin-top:2px">cubierto (trab + feriados + a.just)</div></div>
+      <div class="card" style="margin:0;padding:12px 16px;border-color:var(--green-txt)"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Pagado</div><div style="font-size:24px;font-weight:600;color:var(--green-txt)">${fmtHoras(hsPagado)}</div><div style="font-size:9px;color:var(--text3);margin-top:2px">trabajado + faltantes</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px">
+      <div class="card" style="margin:0;padding:12px 16px;${extras>0?'border-color:var(--green-txt)':''}"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Extras</div><div style="font-size:20px;font-weight:500;color:${extras>0?'var(--green-txt)':'var(--text3)'}">${extras>0?'+'+fmtHoras(extras):'—'}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px;${faltantes>0?'border-color:var(--red-txt)':''}"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Faltantes</div><div style="font-size:20px;font-weight:500;color:${faltantes>0?'var(--red-txt)':'var(--text3)'}">${faltantes>0?'−'+fmtHoras(faltantes):'—'}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Feriado NT</div><div style="font-size:20px;font-weight:500;color:var(--amber-txt)">${fmtHoras(hsFerNT)}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Aus. justif.</div><div style="font-size:20px;font-weight:500;color:var(--primary)">${fmtHoras(hsAJ)}</div></div>
+      <div class="card" style="margin:0;padding:12px 16px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase">Ausencias</div><div style="font-size:20px;font-weight:500">${nAus}</div></div>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
       <div style="font-size:11px;color:var(--text3)">Tocá una celda para editar el día (entrada/salida, ausente, reemplazo, feriado). El botón AUS marca ausente todo el día.</div>
