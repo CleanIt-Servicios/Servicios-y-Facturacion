@@ -649,11 +649,16 @@ function consolidadoPagadas(y,m){
   const pref = `${y}-${String(m+1).padStart(2,"0")}`;
   const porOp={};
   APP.planillaOp.filter(p=>String(p.fecha||"").startsWith(pref)).forEach(p=>{
-    if(!porOp[p.opId]){ const op=APP.operarios.find(o=>o.id===p.opId); porOp[p.opId]={op:op||{id:p.opId,nombreCompleto:"(operario borrado)"},hs:0,feriado:0,feriadoNT:0,ausencias:0}; }
+    if(!porOp[p.opId]){ const op=APP.operarios.find(o=>o.id===p.opId); porOp[p.opId]={op:op||{id:p.opId,nombreCompleto:"(operario borrado)"},hs:0,feriado:0,feriadoNT:0,ausencias:0,_ferDias:new Set()}; }
     if(p.tipo==="ausente"){ porOp[p.opId].ausencias++; return; }
+    if(p.tipo==="feriado_nt"){                               // feriado no trabajado: jornada del operario, una vez por día
+      if(porOp[p.opId]._ferDias.has(p.fecha)) return;
+      porOp[p.opId]._ferDias.add(p.fecha);
+      const h=hsParte(p); porOp[p.opId].hs+=h; porOp[p.opId].feriadoNT+=h;
+      return;
+    }
     const h=hsParte(p); porOp[p.opId].hs+=h;
     if(p.tipo==="feriado") porOp[p.opId].feriado+=h;
-    if(p.tipo==="feriado_nt") porOp[p.opId].feriadoNT+=h;
   });
   const lista=Object.values(porOp).sort((a,b)=>String(a.op.nombreCompleto).localeCompare(String(b.op.nombreCompleto),"es"));
   return { lista, total:lista.reduce((a,x)=>a+x.hs,0), feriado:lista.reduce((a,x)=>a+x.feriado,0), feriadoNT:lista.reduce((a,x)=>a+x.feriadoNT,0), ausencias:lista.reduce((a,x)=>a+x.ausencias,0) };
@@ -812,11 +817,11 @@ function renderBalance(){
           <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Total mes</th>
         </tr></thead>
         <tbody>
-          <tr><td style="padding:8px 12px;font-size:12px"><strong>Completa</strong> <span style="color:var(--text3);font-size:10px">(44 hs/sem)</span></td>
+          <tr style="border-bottom:0.5px solid var(--border)"><td style="padding:8px 12px;font-size:12px"><strong>Completa</strong> <span style="color:var(--text3);font-size:10px">(44 hs/sem)</span></td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${nCompletas}</td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(44*BAL_X)}</td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(nCompletas*44*BAL_X)}</td></tr>
-          <tr><td style="padding:8px 12px;font-size:12px"><strong>Reducida</strong> <span style="color:var(--text3);font-size:10px">(24 hs/sem)</span></td>
+          <tr style="border-bottom:0.5px solid var(--border)"><td style="padding:8px 12px;font-size:12px"><strong>Reducida</strong> <span style="color:var(--text3);font-size:10px">(24 hs/sem)</span></td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${nReducidas}</td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px">${fmtHoras(24*BAL_X)}</td>
             <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(nReducidas*24*BAL_X)}</td></tr>
@@ -832,7 +837,7 @@ function renderBalance(){
   // Detalle desplegable: vendidas por servicio (con % sobre el total)
   const filas = svcs.map(r => {
     const pct = vendidasMes>0 ? (r.hsMes/vendidasMes*100) : 0;
-    return `<tr${r.hsSem===0?' style="opacity:0.55"':''}>
+    return `<tr style="border-bottom:0.5px solid var(--border);${r.hsSem===0?'opacity:0.55':''}">
     <td style="padding:8px 12px;font-size:12px"><strong>${r.svc.nombre}</strong></td>
     <td style="padding:8px 12px;text-align:center">
       <span style="font-size:10px;padding:2px 8px;border-radius:20px;background:${r.esFijo?'var(--purple-bg)':'var(--gray-bg)'};color:${r.esFijo?'var(--purple-txt)':'var(--gray-txt)'}">${r.esFijo?'Abono':'Hora'}</span>
@@ -881,7 +886,7 @@ function renderBalance(){
           <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Feriado NT</th>
           <th style="text-align:center;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Ausencias</th>
         </tr></thead>
-        <tbody>${pag.lista.map(x=>`<tr>
+        <tbody>${pag.lista.map(x=>`<tr style="border-bottom:0.5px solid var(--border)">
           <td style="padding:8px 12px;font-size:12px"><strong>${x.op.nombreCompleto}</strong></td>
           <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${fmtHoras(x.hs)}</td>
           <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px;color:var(--text2)">${x.feriado?fmtHoras(x.feriado):'—'}</td>
@@ -1560,8 +1565,12 @@ function parteDe(opId,svcId,iso){ return APP.planillaOp.find(p=>p.opId===opId&&p
 function hsParte(p){
   if(!p || p.tipo==="ausente") return 0;
   if(p.entrada && p.salida) return hsEntreHorarios(p.entrada, p.salida);
-  if(p.tipo==="feriado_nt") return horasJornadaDia(p.svcId, p.fecha); // feriado no trabajado: se paga la jornada
+  if(p.tipo==="feriado_nt"){ const op=APP.operarios.find(o=>o.id===p.opId); return jornadaDiariaOperario(op); } // feriado no trabajado: se paga la jornada del operario
   return 0;
+}
+// Jornada diaria del operario (lo que se paga por un feriado no trabajado), independiente del servicio.
+function jornadaDiariaOperario(op){
+  return (op && op.jornada==="completa") ? 8 : 4; // completa 8 hs/día · reducida 4 hs/día (24 hs/sem ÷ 6)
 }
 // Horas de la jornada normal del servicio ese día (lo que se habría trabajado)
 function horasJornadaDia(svcId, iso){
@@ -1600,12 +1609,16 @@ function renderPlanillaOperario(){
   const svcIds = svcsDeOpMes(op.id, y, m);
   const svcsInfo = svcIds.map(id => APP.servicios.find(s=>s.id===id) || {id, nombre:"(servicio borrado)"});
 
-  let hsTrab=0, hsFerNT=0, nAus=0;
+  let hsTrab=0, hsFerNT=0, nAus=0; const ferDias=new Set();
   partesOpMes(op.id,y,m).forEach(p=>{
     if(p.tipo==="ausente"){ nAus++; return; }
-    const h=hsParte(p);
-    if(p.tipo==="feriado_nt") hsFerNT+=h;   // feriado no trabajado (se paga)
-    else hsTrab+=h;                          // trabajado / reemplazo / feriado trabajado
+    if(p.tipo==="feriado_nt"){                 // feriado no trabajado: jornada del operario, una vez por día
+      if(ferDias.has(p.fecha)) return;
+      ferDias.add(p.fecha);
+      hsFerNT += hsParte(p);
+      return;
+    }
+    hsTrab += hsParte(p);                       // trabajado / reemplazo / feriado trabajado
   });
   const hsPagadas = hsTrab + hsFerNT;
 
@@ -1621,10 +1634,11 @@ function renderPlanillaOperario(){
   const filas = diasMes.map(({d,dw,iso})=>{
     const fer=esFeriado(iso), dom=dw===0, fuera=!dentroDeRango(op,iso);
     const bg = fuera ? "background:var(--surface2);opacity:0.45;" : fer ? "background:#FCF3D9;" : dom ? "background:#FBE4D5;" : "";
-    let totalDia=0;
+    let totalDia=0, ferEnDia=false;
     const celdas = svcsInfo.map(svc=>{
       const p = parteDe(op.id, svc.id, iso);
-      if(p && p.tipo!=="ausente") totalDia += hsParte(p);
+      if(p && p.tipo==="feriado_nt"){ if(!ferEnDia){ totalDia += hsParte(p); ferEnDia=true; } } // feriado una vez por día
+      else if(p && p.tipo!=="ausente") totalDia += hsParte(p);
       const click = fuera ? "" : `onclick="abrirEditarParte('${svc.id}','${iso}')"`;
       return `<td ${click} style="padding:4px 8px;text-align:center;font-family:monospace;font-size:11px;border:0.5px solid var(--border);cursor:${fuera?'default':'pointer'}">${fuera?'':cellContenido(p)}</td>`;
     }).join("");
