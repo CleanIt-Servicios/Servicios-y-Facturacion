@@ -678,10 +678,19 @@ function consolidadoPagadas(y,m){
   lista.forEach(x=>{ const s=saldoHorasMes(x.op,y,m); x.extras=s>0?s:0; x.faltantes=s<0?-s:0; x.contrat=horasContratadasMes(x.op,y,m); x.pagado=x.hs+x.faltantes; }); // pagado = trabajado + faltantes (contrato que igual se abona)
   return { lista, total:lista.reduce((a,x)=>a+x.hs,0), pagado:lista.reduce((a,x)=>a+x.pagado,0), feriado:lista.reduce((a,x)=>a+x.feriado,0), feriadoNT:lista.reduce((a,x)=>a+x.feriadoNT,0), ausJust:lista.reduce((a,x)=>a+x.ausJust,0), ausencias:lista.reduce((a,x)=>a+x.ausencias,0), extras:lista.reduce((a,x)=>a+x.extras,0), faltantes:lista.reduce((a,x)=>a+x.faltantes,0), contratadas:lista.reduce((a,x)=>a+x.contrat,0) };
 }
-// Horas facturadas = horas reales de la prefacturación (misma base: feriado x1).
+// Horas facturadas de UN servicio en el mes.
+//   · Por hora: horas reales de la prefacturación (planilla del servicio, feriado x1).
+//   · Abono (monto fijo): se factura fijo, no por hora → se toman sus horas contratadas (semanal × 4), igual que el vendido.
+function horasFacturadasServicio(svcId, y, m){
+  const esFijo = (facDe(svcId).tipoContrato||"horas") === "fijo";
+  if(esFijo) return horasSemanalesServicio(svcId) * BAL_X;
+  const f = calcFacturacion(svcId, y, m);
+  return (f.hsSimples||0) + (f.hsFeriado||0);
+}
+// Horas facturadas = suma de todos los servicios activos (por hora reales + abonos por sus horas contratadas).
 function horasFacturadasMes(y,m){
   let t=0;
-  APP.servicios.filter(s=>activoEnMes(s,y,m)).forEach(s=>{ const f=calcFacturacion(s.id,y,m); t+=(f.hsSimples||0)+(f.hsFeriado||0); });
+  APP.servicios.filter(s=>activoEnMes(s,y,m)).forEach(s=>{ t += horasFacturadasServicio(s.id, y, m); });
   return t;
 }
 
@@ -698,8 +707,7 @@ function renderComparativa(){
   const grupos = {};
   svcs.forEach(s=>{
     const vendido = horasSemanalesServicio(s.id) * BAL_X;
-    const f = calcFacturacion(s.id, y, m);
-    const facturado = (f.hsSimples||0)+(f.hsFeriado||0);
+    const facturado = horasFacturadasServicio(s.id, y, m);
     const supId = s.supervisorId || "";
     if(!grupos[supId]){ const sup=APP.supervisores.find(x=>x.id===supId); grupos[supId]={nombre: sup?sup.nombreCompleto:"Sin supervisor", filas:[]}; }
     grupos[supId].filas.push({ svc:s, vendido, facturado, dif:facturado-vendido });
@@ -932,10 +940,42 @@ function renderBalance(){
         </tr></tfoot>
       </table></div></div>`;
 
+  // Detalle desplegable: facturadas por servicio (por hora = reales; abono = horas contratadas)
+  const filasFact = APP.servicios.filter(s=>activoEnMes(s,y,m)).map(s=>{
+    const esFijo = (facDe(s.id).tipoContrato||"horas")==="fijo";
+    return { svc:s, esFijo, hs: horasFacturadasServicio(s.id, y, m) };
+  }).sort((a,b)=> b.hs - a.hs);
+  const nAbonos = filasFact.filter(r=>r.esFijo).length;
+  const detalleFacturadas = `
+    <div class="card"><div class="card-header"><h3>Facturadas — por servicio</h3>
+      <span style="font-size:11px;color:var(--text3)">${filasFact.length} servicios · ${nAbonos} abono(s) · ${MESES[m]} ${y}</span></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--surface2)">
+          <th style="text-align:left;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Servicio</th>
+          <th style="text-align:center;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Tipo</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">Hs facturadas</th>
+          <th style="text-align:right;padding:8px 12px;font-size:10px;color:var(--text3);text-transform:uppercase">% del total</th>
+        </tr></thead>
+        <tbody>${filasFact.map(r=>{
+          const pct = facturadasMes>0 ? (r.hs/facturadasMes*100) : 0;
+          return `<tr style="border-bottom:0.5px solid var(--border);${r.hs===0?'opacity:0.55':''}">
+            <td style="padding:8px 12px;font-size:12px"><strong>${r.svc.nombre}</strong></td>
+            <td style="padding:8px 12px;text-align:center"><span style="font-size:10px;padding:2px 8px;border-radius:20px;background:${r.esFijo?'var(--purple-bg)':'var(--gray-bg)'};color:${r.esFijo?'var(--purple-txt)':'var(--gray-txt)'}">${r.esFijo?'Abono':'Hora'}</span></td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:13px;font-weight:600">${r.hs? fmtHoras(r.hs) : '<span style="color:var(--amber-txt);font-weight:400">0 — sin turnos</span>'}</td>
+            <td style="padding:8px 12px;text-align:right;font-family:monospace;font-size:12px;color:var(--text2)">${r.hs?pct.toFixed(1)+'%':'—'}</td>
+          </tr>`;}).join("") || `<tr><td colspan="4" style="text-align:center;padding:28px;color:var(--text3)">No hay servicios activos en ${MESES[m]} ${y}.</td></tr>`}</tbody>
+        <tfoot><tr style="background:var(--surface2);border-top:1px solid var(--border)">
+          <td colspan="2" style="padding:10px 12px;font-weight:600">TOTAL FACTURADO</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">${fmtHoras(facturadasMes)}</td>
+          <td style="padding:10px 12px;text-align:right;font-family:monospace;font-weight:600">100%</td>
+        </tr></tfoot>
+      </table></div></div>`;
+
   const detalle = BAL_ABIERTO==="contratadas" ? detalleContratadas
     : BAL_ABIERTO==="vendidas" ? detalleVendidas
     : BAL_ABIERTO==="pagadas" ? detallePagadas
-    : `<div style="text-align:center;color:var(--text3);font-size:12px;padding:18px;border:1px dashed var(--border2);border-radius:var(--radius)">Tocá una tarjeta (<strong>Contratadas</strong>, <strong>Vendidas</strong> o <strong>Pagadas</strong>) para ver su detalle.</div>`;
+    : BAL_ABIERTO==="facturadas" ? detalleFacturadas
+    : `<div style="text-align:center;color:var(--text3);font-size:12px;padding:18px;border:1px dashed var(--border2);border-radius:var(--radius)">Tocá una tarjeta (<strong>Contratadas</strong>, <strong>Vendidas</strong>, <strong>Trabajadas</strong> o <strong>Facturadas</strong>) para ver su detalle.</div>`;
 
   return `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px">
       <div style="font-size:12px;color:var(--text2);max-width:620px">Teórico = horas semanales × ${BAL_X}. Real = de las planillas de operario (pagadas) y de la prefacturación (facturadas), ambas de <strong>${MESES[m]} ${y}</strong>. Tocá una tarjeta para ver su detalle.</div>
@@ -958,11 +998,7 @@ function renderBalance(){
         <div style="font-size:30px;font-weight:600;line-height:1.2;color:var(--green-txt)">${fmtHoras(pagadasMes)}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:4px">Lo que se abona: trabajado + faltantes</div>
       </div>
-      <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
-        <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Horas facturadas (mes) · real</div>
-        <div style="font-size:30px;font-weight:600;line-height:1.2">${fmtHoras(facturadasMes)}</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:4px">Horas reales de la prefacturación</div>
-      </div>
+      ${cardSel("facturadas","Horas facturadas (mes) · real", `${svcs.length} servicios · incluye abonos`, facturadasMes)}
       <div class="card" style="margin:0;padding:16px 22px;flex:1;min-width:220px">
         <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">Desfasaje real · facturado / pagado</div>
         <div style="font-size:30px;font-weight:600;line-height:1.2;color:${pagadasMes<=0?'var(--text3)':pctFP>=100?'var(--green-txt)':'var(--red-txt)'}">${pagadasMes>0?Math.round(pctFP)+'%':'—'}</div>
