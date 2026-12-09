@@ -649,7 +649,9 @@ function consolidadoPagadas(y,m){
   const pref = `${y}-${String(m+1).padStart(2,"0")}`;
   const porOp={};
   APP.planillaOp.filter(p=>String(p.fecha||"").startsWith(pref)).forEach(p=>{
-    if(!porOp[p.opId]){ const op=APP.operarios.find(o=>o.id===p.opId); porOp[p.opId]={op:op||{id:p.opId,nombreCompleto:"(operario borrado)"},hs:0,feriado:0,feriadoNT:0,ausJust:0,ausencias:0,_ferDias:new Set(),_ferNTDias:new Set(),_ajDias:new Set()}; }
+    const opp=APP.operarios.find(o=>o.id===p.opId);
+    if(opp && !dentroDeRango(opp, p.fecha)) return;   // fuera del período de empleo (alta/baja): no cuenta
+    if(!porOp[p.opId]){ porOp[p.opId]={op:opp||{id:p.opId,nombreCompleto:"(operario borrado)"},hs:0,feriado:0,feriadoNT:0,ausJust:0,ausencias:0,_ferDias:new Set(),_ferNTDias:new Set(),_ajDias:new Set()}; }
     const R=porOp[p.opId];
     if(p.tipo==="ausente"){ R.ausencias++; return; }
     if(p.tipo==="feriado_nt"){                 // feriado no trabajado: jornada del operario, una vez por día
@@ -1618,6 +1620,7 @@ function saldoHorasMes(op, y, m){
   let pagadas=0, ausHoras=0;
   const ferDias=new Set(), ferNTDias=new Set(), ajDias=new Set(), ausDias=new Set();
   partesOpMes(op.id, y, m).forEach(p=>{
+    if(!dentroDeRango(op, p.fecha)) return;    // fuera del período de empleo (alta/baja)
     if(p.tipo==="ausente"){ if(!ausDias.has(p.fecha)){ ausDias.add(p.fecha); ausHoras += jornadaDiariaOperario(op, p.fecha); } return; }
     if(p.tipo==="feriado_nt"){ if(ferNTDias.has(p.fecha)) return; ferNTDias.add(p.fecha); pagadas += hsParte(p); return; }
     if(p.tipo==="feriado"){ if(ferDias.has(p.fecha)) return; ferDias.add(p.fecha); pagadas += hsParte(p); return; }
@@ -1687,6 +1690,7 @@ function renderPlanillaOperario(){
 
   let hsTrab=0, hsFerNT=0, hsAJ=0, nAus=0; const ferDias=new Set(), ferNTDias=new Set(), ajDias=new Set();
   partesOpMes(op.id,y,m).forEach(p=>{
+    if(!dentroDeRango(op,p.fecha)) return;     // fuera del período de empleo (alta/baja): no cuenta
     if(p.tipo==="ausente"){ nAus++; return; }
     if(p.tipo==="feriado_nt"){                 // feriado no trabajado: jornada del operario, una vez por día
       if(ferNTDias.has(p.fecha)) return;
